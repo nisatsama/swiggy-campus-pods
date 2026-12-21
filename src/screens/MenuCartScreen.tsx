@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -6,6 +6,7 @@ import {
   Minus,
   Plus,
   Receipt,
+  RefreshCw,
   Search,
   ShoppingBag,
   Star,
@@ -17,7 +18,7 @@ import { usePods } from '../context/PodsContext';
 import { calculatePodBreakdown, formatINR } from '../utils/calculations';
 import { FoodImage } from '../components/FoodImage';
 import { VegMark } from '../components/VegMark';
-import { MenuItem } from '../types';
+import { CatalogSource, MenuItem, Restaurant } from '../types';
 
 export function MenuCartScreen() {
   const {
@@ -32,11 +33,45 @@ export function MenuCartScreen() {
     removePodCartItem,
     simulateOrderLock,
     unlockSimulatedOrder,
+    loadRestaurantMenu,
     navigate,
   } = usePods();
 
-  const restaurant =
+  const fallbackRestaurant =
     restaurants.find((r) => r.id === selectedRestaurantId) ?? restaurants[0];
+
+  const [loadedRestaurant, setLoadedRestaurant] = useState<Restaurant | null>(null);
+  const [loadedItems, setLoadedItems] = useState<MenuItem[] | null>(null);
+  const [menuSource, setMenuSource] = useState<CatalogSource>(fallbackRestaurant.source ?? 'demo_fallback');
+  const [menuLoading, setMenuLoading] = useState(false);
+  const [menuError, setMenuError] = useState<string | null>(null);
+
+  const restaurant = loadedRestaurant?.id === fallbackRestaurant.id ? loadedRestaurant : fallbackRestaurant;
+  const menuItems = loadedRestaurant?.id === fallbackRestaurant.id && loadedItems ? loadedItems : restaurant.menu;
+
+  const fetchMenu = useCallback(async () => {
+    setMenuLoading(true);
+    setMenuError(null);
+    try {
+      const response = await loadRestaurantMenu(fallbackRestaurant.id);
+      setLoadedRestaurant(response.data.restaurant);
+      setLoadedItems(response.data.items);
+      setMenuSource(response.source);
+      if (response.error) {
+        setMenuError(response.error);
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unable to fetch restaurant menu.';
+      setMenuError(`${message} Showing cached menu if available.`);
+      setMenuSource(fallbackRestaurant.source ?? 'demo_fallback');
+    } finally {
+      setMenuLoading(false);
+    }
+  }, [fallbackRestaurant.id, fallbackRestaurant.source, loadRestaurantMenu]);
+
+  useEffect(() => {
+    void fetchMenu();
+  }, [fetchMenu]);
 
   const matchingPods = useMemo(
     () => pods.filter((p) => p.restaurantId === restaurant.id),
@@ -56,13 +91,13 @@ export function MenuCartScreen() {
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
   const categories = useMemo(
-    () => ['All', ...Array.from(new Set(restaurant.menu.map((m) => m.category)))],
-    [restaurant.menu]
+    () => ['All', ...Array.from(new Set(menuItems.map((m) => m.category)))],
+    [menuItems]
   );
 
   const filteredMenu = useMemo(() => {
     const q = dishSearch.trim().toLowerCase();
-    return restaurant.menu.filter((item) => {
+    return menuItems.filter((item) => {
       if (selectedCategory !== 'All' && item.category !== selectedCategory) return false;
       if (vegOnly && !item.isVeg) return false;
       if (q && !`${item.name} ${item.description} ${item.category}`.toLowerCase().includes(q)) {
@@ -70,7 +105,7 @@ export function MenuCartScreen() {
       }
       return true;
     });
-  }, [dishSearch, restaurant.menu, selectedCategory, vegOnly]);
+  }, [dishSearch, menuItems, selectedCategory, vegOnly]);
 
   const breakdown = activePod ? calculatePodBreakdown(activePod, restaurant) : null;
 
@@ -383,16 +418,27 @@ export function MenuCartScreen() {
         </div>
         <div className="flex flex-col justify-between p-5 sm:p-6 md:col-span-8">
           <div>
-            <p className="text-xs font-medium text-[#C25A06]">
-              Simulated demo menu · {restaurant.areaLabel}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[#C25A06]">
+                {menuSource === 'mcp' ? 'Live Swiggy Data' : 'Demo Catalogue'} · {restaurant.areaLabel}
+              </p>
+              <button
+                type="button"
+                onClick={() => void fetchMenu()}
+                disabled={menuLoading}
+                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#57534E] hover:text-[#1C1917] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${menuLoading ? 'animate-spin' : ''}`} />
+                Refresh Menu
+              </button>
+            </div>
             <div className="mt-1 flex flex-wrap items-start justify-between gap-2">
               <h1 className="text-2xl font-extrabold tracking-tight text-[#1C1917]">
                 {restaurant.name}
               </h1>
               <span className="inline-flex items-center gap-1 text-sm font-bold tabular-nums text-[#1B8A5A]">
                 <Star className="h-4 w-4 fill-current" />
-                {restaurant.rating.toFixed(1)} ({restaurant.reviewCount})
+                {restaurant.ratingKnown === false ? '—' : `${restaurant.rating.toFixed(1)} (${restaurant.reviewCount})`}
               </span>
             </div>
             <p className="mt-1.5 text-sm text-[#57534E]">{restaurant.tagline}</p>
@@ -401,11 +447,32 @@ export function MenuCartScreen() {
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-stone-100 pt-3.5 text-xs text-[#57534E] tabular-nums">
             <span>ETA: <strong className="text-[#1C1917]">{restaurant.etaMinutes}</strong></span>
             <span>Min order: <strong className="text-[#1C1917]">{formatINR(restaurant.minOrder)}</strong></span>
-            <span>Delivery: <strong className="text-[#1C1917]">{formatINR(restaurant.deliveryFee)}</strong> (free ≥ {formatINR(restaurant.freeDeliveryThreshold)})</span>
-            <span>Group offer: <strong className="text-[#1B8A5A]">{formatINR(restaurant.discountAmount)} off ≥ {formatINR(restaurant.discountThreshold)}</strong></span>
+            <span>
+              Delivery:{' '}
+              <strong className="text-[#1C1917]">
+                {restaurant.deliveryFeeKnown === false ? '—' : formatINR(restaurant.deliveryFee)}
+              </strong>
+              {restaurant.freeDeliveryThreshold > 0 ? ` (free ≥ ${formatINR(restaurant.freeDeliveryThreshold)})` : ''}
+            </span>
+            {restaurant.discountAmount > 0 && restaurant.discountThreshold > 0 && (
+              <span>Group offer: <strong className="text-[#1B8A5A]">{formatINR(restaurant.discountAmount)} off ≥ {formatINR(restaurant.discountThreshold)}</strong></span>
+            )}
           </div>
         </div>
       </section>
+
+      {menuError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-[#FFF8EB] px-4 py-3 text-xs text-[#78350F]">
+          <p>{menuError}</p>
+          <button
+            type="button"
+            onClick={() => void fetchMenu()}
+            className="whitespace-nowrap font-semibold text-[#9A4603] underline underline-offset-2"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Main Split: Menu Left + Sticky Shared Cart Right */}
       <div className="grid gap-8 lg:grid-cols-12">
@@ -465,21 +532,29 @@ export function MenuCartScreen() {
 
           {/* Menu list */}
           <div className="divide-y divide-stone-200/80 rounded-2xl border border-stone-200/80 bg-white">
+            {menuLoading && filteredMenu.length === 0 && (
+              <div className="p-10 text-center text-xs text-[#78716C]">Loading restaurant menu…</div>
+            )}
             {filteredMenu.map((item) => {
               const qty = getMyQuantity(item.id);
+              const outOfStock = item.inStock === false;
+              const priceUnavailable = item.priceKnown === false;
+              const cannotAdd = outOfStock || priceUnavailable || Boolean(activePod && !canModifyActivePod);
+
               return (
-                <div key={item.id} className="flex items-start justify-between gap-4 p-4 sm:p-5">
+                <div key={item.id} className={`flex items-start justify-between gap-4 p-4 sm:p-5 ${outOfStock ? 'opacity-65' : ''}`}>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <VegMark isVeg={item.isVeg} />
+                    <div className="flex flex-wrap items-center gap-2">
+                      {item.vegKnown !== false && <VegMark isVeg={item.isVeg} />}
                       <span className="text-[11px] font-medium text-[#78716C]">
                         {item.category}
                         {item.isBestseller ? ' · Student favourite' : ''}
+                        {outOfStock ? ' · Out of stock' : ''}
                       </span>
                     </div>
                     <h3 className="mt-1.5 text-[15px] font-bold text-[#1C1917]">{item.name}</h3>
                     <p className="mt-1 text-sm font-semibold tabular-nums text-[#1C1917]">
-                      {formatINR(item.price)}
+                      {priceUnavailable ? 'Price unavailable' : formatINR(item.price)}
                       {item.serves && (
                         <span className="ml-2 text-xs font-normal text-[#78716C]">· {item.serves}</span>
                       )}
@@ -493,16 +568,20 @@ export function MenuCartScreen() {
                     {qty === 0 ? (
                       <button
                         type="button"
-                        disabled={Boolean(activePod && !canModifyActivePod)}
+                        disabled={cannotAdd}
                         onClick={() => handleAdd(item)}
                         className={`inline-flex items-center gap-1 whitespace-nowrap rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
-                          activePod && !canModifyActivePod
+                          cannotAdd
                             ? 'cursor-not-allowed border-stone-200 bg-stone-100 text-[#78716C]'
                             : 'border-[#FC8019]/40 bg-white text-[#C25A06] hover:border-[#FC8019] hover:bg-[#FFF3E8]'
                         }`}
                       >
-                        <Plus className="h-3.5 w-3.5" />
-                        Add
+                        {outOfStock ? 'Out of stock' : priceUnavailable ? 'Unavailable' : (
+                          <>
+                            <Plus className="h-3.5 w-3.5" />
+                            Add
+                          </>
+                        )}
                       </button>
                     ) : (
                       <div className="inline-flex items-center overflow-hidden rounded-xl border border-[#FC8019] bg-[#FFF3E8]">
@@ -520,7 +599,7 @@ export function MenuCartScreen() {
                         </span>
                         <button
                           type="button"
-                          disabled={!canModifyActivePod}
+                          disabled={cannotAdd}
                           onClick={() => activePod && addToPodCart(activePod.id, item)}
                           aria-label={`Add one more ${item.name}`}
                           className="px-2.5 py-2 text-[#C25A06] transition-colors hover:bg-[#FFE5CE] disabled:cursor-not-allowed disabled:opacity-45"
@@ -533,7 +612,7 @@ export function MenuCartScreen() {
                 </div>
               );
             })}
-            {filteredMenu.length === 0 && (
+            {!menuLoading && filteredMenu.length === 0 && (
               <div className="p-10 text-center text-sm text-[#57534E]">
                 No menu items match your filter.
               </div>

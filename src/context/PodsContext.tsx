@@ -1,6 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppView,
+  CatalogPagination,
+  CatalogResponse,
+  CatalogSource,
+  CatalogStatusInfo,
   CuisineType,
   DemoState,
   MenuItem,
@@ -47,6 +51,16 @@ interface CreatePodInput {
 interface PodsContextValue {
   pods: Pod[];
   restaurants: Restaurant[];
+  catalogRestaurants: Restaurant[];
+  catalogSource: CatalogSource;
+  catalogStatus: CatalogStatusInfo | null;
+  catalogLoading: boolean;
+  catalogError: string | null;
+  catalogMeta: CatalogPagination | null;
+  refreshCatalog: () => Promise<void>;
+  loadRestaurantMenu: (
+    restaurantId: string
+  ) => Promise<CatalogResponse<{ restaurant: Restaurant; items: MenuItem[] }>>;
   profiles: StudentProfile[];
   activeUser: StudentProfile;
   view: AppView;
@@ -92,6 +106,14 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
   const [activeCartPodId, setActiveCartPodId] = useState<string | null>(initialState.pods[0]?.id ?? null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  // Catalog provider state — always initialized with local seed data so existing pods never break
+  const [catalogRestaurants, setCatalogRestaurants] = useState<Restaurant[]>(SEED_RESTAURANTS);
+  const [catalogSource, setCatalogSource] = useState<CatalogSource>('demo_fallback');
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatusInfo | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogMeta, setCatalogMeta] = useState<CatalogPagination | null>(null);
+
   // Prevents redundant write-back when state updates originate from another browser tab
   const skipNextPersistRef = useRef(false);
   const recoveryNoticeShownRef = useRef(false);
@@ -107,6 +129,67 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3600);
   }, []);
+
+  const refreshCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    setCatalogError(null);
+    try {
+      const [statusRes, listRes] = await Promise.all([
+        fetch('/api/catalog/status'),
+        fetch('/api/catalog/restaurants'),
+      ]);
+
+      if (!listRes.ok) {
+        throw new Error(`Catalog request failed (HTTP ${listRes.status}).`);
+      }
+
+      const listJson = (await listRes.json()) as CatalogResponse<Restaurant[]>;
+      if (!listJson.success || !Array.isArray(listJson.data)) {
+        throw new Error(listJson.error || 'Invalid catalog response received.');
+      }
+
+      setCatalogRestaurants(listJson.data);
+      setCatalogSource(listJson.source);
+      setCatalogMeta(listJson.meta ?? null);
+      if (listJson.error) {
+        setCatalogError(listJson.error);
+      }
+
+      if (statusRes.ok) {
+        const statusJson = (await statusRes.json()) as CatalogResponse<CatalogStatusInfo>;
+        if (statusJson.success && statusJson.data) {
+          setCatalogStatus(statusJson.data);
+        }
+      }
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to reach catalog service.';
+      setCatalogError(`${message} Showing local demo catalogue.`);
+      setCatalogSource('demo_fallback');
+      setCatalogRestaurants((prev) => (prev.length > 0 ? prev : SEED_RESTAURANTS));
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, []);
+
+  const loadRestaurantMenu = useCallback(
+    async (
+      restaurantId: string
+    ): Promise<CatalogResponse<{ restaurant: Restaurant; items: MenuItem[] }>> => {
+      const res = await fetch(`/api/catalog/restaurants/${encodeURIComponent(restaurantId)}/menu`);
+      const json = (await res.json()) as CatalogResponse<{ restaurant: Restaurant; items: MenuItem[] }>;
+      if (!res.ok || !json.success || !json.data) {
+        throw new Error(json.error || `Unable to load menu (HTTP ${res.status}).`);
+      }
+      return json;
+    },
+    []
+  );
+
+  // Initial read-only catalog sync on mount
+  useEffect(() => {
+    void refreshCatalog();
+  }, [refreshCatalog]);
 
   // Surface any storage recovery notice once on boot
   useEffect(() => {
@@ -163,9 +246,24 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
     return state.profiles.find((p) => p.id === state.activeUserId) ?? state.profiles[0];
   }, [state.profiles, state.activeUserId]);
 
-  const getRestaurantById = useCallback((id: string) => {
-    return SEED_RESTAURANTS.find((r) => r.id === id);
-  }, []);
+  // Preserve seeded restaurants for pod references while allowing live MCP restaurant lookups
+  const combinedRestaurants = useMemo(() => {
+    const byId = new Map<string, Restaurant>();
+    for (const r of SEED_RESTAURANTS) byId.set(r.id, r);
+    for (const r of catalogRestaurants) {
+      if (!byId.has(r.id)) {
+        byId.set(r.id, r);
+      }
+    }
+    return Array.from(byId.values());
+  }, [catalogRestaurants]);
+
+  const getRestaurantById = useCallback(
+    (id: string) => {
+      return combinedRestaurants.find((r) => r.id === id);
+    },
+    [combinedRestaurants]
+  );
 
   const getPodById = useCallback(
     (id: string | null) => {
@@ -649,7 +747,15 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<PodsContextValue>(
     () => ({
       pods: state.pods,
-      restaurants: SEED_RESTAURANTS,
+      restaurants: combinedRestaurants,
+      catalogRestaurants,
+      catalogSource,
+      catalogStatus,
+      catalogLoading,
+      catalogError,
+      catalogMeta,
+      refreshCatalog,
+      loadRestaurantMenu,
       profiles: state.profiles,
       activeUser,
       view,
@@ -680,6 +786,15 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       state.pods,
+      combinedRestaurants,
+      catalogRestaurants,
+      catalogSource,
+      catalogStatus,
+      catalogLoading,
+      catalogError,
+      catalogMeta,
+      refreshCatalog,
+      loadRestaurantMenu,
       state.profiles,
       activeUser,
       view,

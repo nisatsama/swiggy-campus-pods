@@ -41,28 +41,71 @@ export interface PodMember {
   joinedAt: string;
 }
 
+export type CatalogSource = 'mcp' | 'demo_fallback';
+
+export interface CatalogPagination {
+  page?: number;
+  hasMore?: boolean;
+  nextOffset?: string;
+  total?: number;
+  filteredClosedCount?: number;
+}
+
+export interface CatalogStatusInfo {
+  source: CatalogSource;
+  providerName: string;
+  configured: boolean;
+  connected: boolean;
+  endpoint: string;
+  transport: 'streamable-http-jsonrpc';
+  authMethod: 'oauth2.1-pkce-bearer';
+  locationConfigured: boolean;
+  allowedTools: readonly ['search_restaurants', 'get_restaurant_menu', 'search_menu'];
+  message: string;
+  lastCheckedAt: string;
+}
+
+export interface CatalogResponse<T> {
+  success: boolean;
+  source: CatalogSource;
+  data: T;
+  error?: string;
+  meta?: CatalogPagination;
+}
+
 export interface MenuItem {
   id: string;
+  externalId?: string;
   name: string;
   category: string;
   price: number;
+  priceKnown?: boolean;
   description: string;
   isVeg: boolean;
+  vegKnown?: boolean;
   isBestseller?: boolean;
   serves?: string;
+  inStock?: boolean;
+  hasAddons?: boolean;
+  hasVariants?: boolean;
 }
 
 export interface Restaurant {
   id: string;
+  externalId?: string;
+  source?: CatalogSource;
+  availabilityStatus?: 'OPEN' | 'CLOSED' | 'UNKNOWN';
   name: string;
   cuisine: CuisineType;
   tagline: string;
   rating: number;
+  ratingKnown?: boolean;
   reviewCount: number;
   etaMinutes: string;
   distanceKm: number;
   minOrder: number;
   deliveryFee: number;
+  deliveryFeeKnown?: boolean;
   freeDeliveryThreshold: number;
   discountThreshold: number;
   discountAmount: number;

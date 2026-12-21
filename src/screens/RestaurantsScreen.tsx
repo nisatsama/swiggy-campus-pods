@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Search, Star, X } from 'lucide-react';
+import { ArrowRight, RefreshCw, Search, Star, X } from 'lucide-react';
 import { CUISINES } from '../data/seedData';
 import { CuisineType } from '../types';
 import { usePods } from '../context/PodsContext';
@@ -9,7 +9,17 @@ import { FoodImage } from '../components/FoodImage';
 type SortOption = 'popular' | 'fee' | 'distance';
 
 export function RestaurantsScreen() {
-  const { restaurants, pods, navigate } = usePods();
+  const {
+    catalogRestaurants,
+    catalogSource,
+    catalogStatus,
+    catalogLoading,
+    catalogError,
+    catalogMeta,
+    refreshCatalog,
+    pods,
+    navigate,
+  } = usePods();
   const [search, setSearch] = useState('');
   const [cuisine, setCuisine] = useState<'All' | CuisineType>('All');
   const [vegOnly, setVegOnly] = useState(false);
@@ -17,7 +27,8 @@ export function RestaurantsScreen() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = restaurants.filter((r) => {
+    const list = catalogRestaurants.filter((r) => {
+      if (r.availabilityStatus && r.availabilityStatus !== 'OPEN') return false;
       if (cuisine !== 'All' && r.cuisine !== cuisine) return false;
       if (vegOnly && !r.isPureVeg) return false;
       if (q) {
@@ -27,49 +38,88 @@ export function RestaurantsScreen() {
       return true;
     });
     return [...list].sort((a, b) => {
-      if (sortBy === 'fee') return a.deliveryFee - b.deliveryFee;
+      if (sortBy === 'fee') {
+        const feeA = a.deliveryFeeKnown === false ? Number.MAX_SAFE_INTEGER : a.deliveryFee;
+        const feeB = b.deliveryFeeKnown === false ? Number.MAX_SAFE_INTEGER : b.deliveryFee;
+        return feeA - feeB;
+      }
       if (sortBy === 'distance') return a.distanceKm - b.distanceKm;
       return b.rating - a.rating;
     });
-  }, [cuisine, restaurants, search, sortBy, vegOnly]);
+  }, [catalogRestaurants, cuisine, search, sortBy, vegOnly]);
+
+  const isLive = catalogSource === 'mcp';
 
   return (
     <div className="animate-panel space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold text-[#C25A06]">
-            Fictional demonstration catalogue · Not live Swiggy listings
+            {isLive ? 'Live Swiggy Data' : 'Demo Catalogue'}
+            <span className="font-normal text-[#78716C]">
+              {' '}
+              · {isLive ? 'Read-only Swiggy Food MCP' : 'Fictional demonstration data, not live Swiggy listings'}
+              {catalogMeta?.filteredClosedCount ? ` · ${catalogMeta.filteredClosedCount} closed hidden` : ''}
+            </span>
           </p>
           <h1 className="mt-1.5 text-2xl font-extrabold tracking-tight text-[#1C1917] sm:text-3xl">
             Restaurants near Adamas University
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-[#57534E]">
-            Browse illustrative Barasat and Kolkata-inspired demo kitchens to test shared carts, group discounts, and delivery splitting.
+            {isLive
+              ? 'Open restaurants fetched from Swiggy Food MCP. Shared carts and bill splitting remain local to Campus Pods.'
+              : 'Browse illustrative Barasat and Kolkata-inspired demo kitchens to test shared carts, group discounts, and delivery splitting.'}
           </p>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search kitchen or dish..."
-            aria-label="Search restaurants"
-            className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-9 text-sm text-[#1C1917] placeholder:text-[#78716C] focus:border-[#FC8019] focus:outline-none focus:ring-2 focus:ring-[#FC8019]/15"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              aria-label="Clear search"
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#78716C] hover:text-[#1C1917]"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div className="relative flex-1 sm:w-64">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search kitchen or dish..."
+              aria-label="Search restaurants"
+              className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-9 text-sm text-[#1C1917] placeholder:text-[#78716C] focus:border-[#FC8019] focus:outline-none focus:ring-2 focus:ring-[#FC8019]/15"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#78716C] hover:text-[#1C1917]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => void refreshCatalog()}
+            disabled={catalogLoading}
+            aria-label="Refresh restaurant catalog"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-[#1C1917] transition-colors hover:bg-stone-50 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${catalogLoading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
         </div>
       </div>
+
+      {/* Error / Fallback notice */}
+      {catalogError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-[#FFF8EB] px-4 py-3 text-xs text-[#78350F]">
+          <p>{catalogError}</p>
+          <button
+            type="button"
+            onClick={() => void refreshCatalog()}
+            className="whitespace-nowrap font-semibold text-[#9A4603] underline underline-offset-2"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -113,14 +163,34 @@ export function RestaurantsScreen() {
         </div>
       </div>
 
+      {/* Subtle loading state */}
+      {catalogLoading && (
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3" aria-label="Loading restaurants">
+          {[1, 2, 3].map((slot) => (
+            <div
+              key={slot}
+              className="h-80 animate-pulse rounded-2xl border border-stone-200/70 bg-[#F7F4EE]/70"
+            />
+          ))}
+        </div>
+      )}
+
       {/* Restaurant Cards */}
-      {filtered.length > 0 ? (
+      {!catalogLoading && filtered.length > 0 ? (
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((restaurant) => {
             const openPodsAtRest = pods.filter(
-              (p) => p.restaurantId === restaurant.id && p.status === 'open'
+              (p) => p.restaurantId === restaurant.id && p.status === 'open' && !p.isLocked
             );
             const firstOpenPod = openPodsAtRest.find((p) => p.members.length < p.maxMembers) ?? openPodsAtRest[0];
+            const ratingLabel =
+              restaurant.ratingKnown === false ? '—' : restaurant.rating.toFixed(1);
+            const feeText =
+              restaurant.deliveryFeeKnown === false
+                ? 'Fee shown at restaurant'
+                : restaurant.freeDeliveryThreshold > 0
+                ? `Delivery ${formatINR(restaurant.deliveryFee)} · Free above ${formatINR(restaurant.freeDeliveryThreshold)}`
+                : `Delivery ${formatINR(restaurant.deliveryFee)}`;
 
             return (
               <article
@@ -136,7 +206,7 @@ export function RestaurantsScreen() {
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#F7F4EE]">
                   <FoodImage
                     src={restaurant.image}
-                    alt={`${restaurant.name} — fictional demonstration restaurant`}
+                    alt={`${restaurant.name} — ${restaurant.source === 'mcp' ? 'Live Swiggy listing' : 'fictional demonstration restaurant'}`}
                     title={restaurant.name}
                     subtitle={restaurant.areaLabel}
                     accentTone={restaurant.accentTone}
@@ -148,7 +218,9 @@ export function RestaurantsScreen() {
                   />
                   <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between text-xs text-white">
                     <span className="font-semibold">
-                      {formatINR(restaurant.discountAmount)} off above {formatINR(restaurant.discountThreshold)}
+                      {restaurant.discountAmount > 0 && restaurant.discountThreshold > 0
+                        ? `${formatINR(restaurant.discountAmount)} off above ${formatINR(restaurant.discountThreshold)}`
+                        : 'Open now'}
                     </span>
                     <span className="shrink-0 tabular-nums text-white/90">{restaurant.etaMinutes}</span>
                   </div>
@@ -167,7 +239,7 @@ export function RestaurantsScreen() {
                     </div>
                     <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold tabular-nums text-[#1B8A5A]">
                       <Star className="h-3.5 w-3.5 fill-current" />
-                      {restaurant.rating.toFixed(1)}
+                      {ratingLabel}
                     </span>
                   </div>
 
@@ -176,16 +248,17 @@ export function RestaurantsScreen() {
                   </p>
 
                   <div className="mt-4 space-y-1 border-t border-stone-100 pt-3 text-xs text-[#78716C] tabular-nums">
+                    <p>{feeText}</p>
                     <p>
-                      Delivery {formatINR(restaurant.deliveryFee)} · Free above {formatINR(restaurant.freeDeliveryThreshold)}
-                    </p>
-                    <p>
-                      {restaurant.distanceKm.toFixed(1)} km from gate · {openPodsAtRest.length} open pod{openPodsAtRest.length === 1 ? '' : 's'}
+                      {restaurant.distanceKm > 0 ? `${restaurant.distanceKm.toFixed(1)} km from gate · ` : ''}
+                      {openPodsAtRest.length} open pod{openPodsAtRest.length === 1 ? '' : 's'}
                     </p>
                   </div>
 
                   <div className="mt-auto flex items-center justify-between gap-2 pt-4">
-                    <span className="text-[11px] font-medium text-[#78716C]">Demo menu ({restaurant.menu.length} items)</span>
+                    <span className="text-[11px] font-medium text-[#78716C]">
+                      {restaurant.source === 'mcp' ? 'Live menu' : `Demo menu (${restaurant.menu.length} items)`}
+                    </span>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -206,22 +279,36 @@ export function RestaurantsScreen() {
             );
           })}
         </div>
-      ) : (
+      ) : !catalogLoading ? (
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-16 text-center">
-          <p className="text-base font-semibold text-[#1C1917]">No demo restaurants match your filters</p>
-          <button
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setCuisine('All');
-              setVegOnly(false);
-            }}
-            className="mt-4 rounded-xl bg-[#FC8019] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E56F0C]"
-          >
-            Reset Restaurant Filters
-          </button>
+          <p className="text-base font-semibold text-[#1C1917]">
+            No {isLive ? 'open Swiggy' : 'demo'} restaurants match your filters
+          </p>
+          {catalogStatus?.message && (
+            <p className="mt-1 max-w-md text-xs text-[#78716C]">{catalogStatus.message}</p>
+          )}
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setCuisine('All');
+                setVegOnly(false);
+              }}
+              className="rounded-xl bg-[#FC8019] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E56F0C]"
+            >
+              Reset Restaurant Filters
+            </button>
+            <button
+              type="button"
+              onClick={() => void refreshCatalog()}
+              className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-[#1C1917] hover:bg-stone-50"
+            >
+              Refresh Catalog
+            </button>
+          </div>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
