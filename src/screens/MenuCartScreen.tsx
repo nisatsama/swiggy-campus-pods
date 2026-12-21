@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Lock,
   Minus,
   Plus,
   Receipt,
@@ -9,6 +10,7 @@ import {
   ShoppingBag,
   Star,
   Trash2,
+  Unlock,
   X,
 } from 'lucide-react';
 import { usePods } from '../context/PodsContext';
@@ -29,6 +31,7 @@ export function MenuCartScreen() {
     decrementPodCartItem,
     removePodCartItem,
     simulateOrderLock,
+    unlockSimulatedOrder,
     navigate,
   } = usePods();
 
@@ -78,8 +81,18 @@ export function MenuCartScreen() {
       .reduce((sum, c) => sum + c.quantity, 0);
   };
 
+  const isPodLocked = Boolean(activePod?.isLocked);
+  const canUnlockPod = Boolean(
+    activePod && (activePod.hostId === activeUser.id || activePod.lockedById === activeUser.id)
+  );
+  const minOrderMet = breakdown ? breakdown.groupSubtotal >= restaurant.minOrder : false;
+  const minOrderShortfall = breakdown
+    ? Math.max(0, restaurant.minOrder - breakdown.groupSubtotal)
+    : restaurant.minOrder;
+
   const canModifyActivePod = Boolean(
     activePod &&
+      !activePod.isLocked &&
       activePod.status === 'open' &&
       (activePod.members.some((m) => m.id === activeUser.id) ||
         activePod.members.length < activePod.maxMembers)
@@ -125,12 +138,13 @@ export function MenuCartScreen() {
             className="mt-1.5 w-full rounded-xl border border-stone-200 bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#1C1917] focus:border-[#FC8019] focus:outline-none"
           >
             {matchingPods.map((p) => {
-              const tag =
-                p.status === 'closed'
-                  ? 'Closed'
-                  : p.members.length >= p.maxMembers
-                  ? 'Full'
-                  : `${p.members.length}/${p.maxMembers}`;
+              const tag = p.isLocked
+                ? 'Locked'
+                : p.status === 'closed'
+                ? 'Closed'
+                : p.members.length >= p.maxMembers
+                ? 'Full'
+                : `${p.members.length}/${p.maxMembers}`;
               return (
                 <option key={p.id} value={p.id}>
                   {p.title} ({tag})
@@ -202,7 +216,7 @@ export function MenuCartScreen() {
                           <span className="font-semibold tabular-nums text-[#1C1917]">
                             {formatINR(item.price * item.quantity)}
                           </span>
-                          {isMe && activePod.status === 'open' && (
+                          {isMe && activePod.status === 'open' && !isPodLocked && (
                             <button
                               type="button"
                               onClick={() => removePodCartItem(activePod.id, item.id)}
@@ -264,18 +278,60 @@ export function MenuCartScreen() {
       <div className="mt-4 space-y-2">
         {activePod && breakdown && breakdown.totalItems > 0 && (
           <>
-            <button
-              type="button"
-              onClick={() => {
-                simulateOrderLock(activePod.id);
-                setMobileCartOpen(false);
-                navigate('split', { podId: activePod.id });
-              }}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#FC8019] py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#E56F0C]"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              Simulate Bill Split
-            </button>
+            {isPodLocked ? (
+              <div className="rounded-xl border border-stone-200 bg-[#F7F4EE] px-3 py-2.5 text-xs text-[#57534E]">
+                <p className="flex items-center gap-1.5 font-semibold text-[#1C1917]">
+                  <Lock className="h-3.5 w-3.5 text-[#57534E]" />
+                  Simulated order locked
+                </p>
+                <p className="mt-1">
+                  Cart items are frozen{activePod.demoOrderSimulatedAt ? ` (${activePod.demoOrderSimulatedAt})` : ''}. No real payment or Swiggy order was placed.
+                </p>
+                {canUnlockPod && (
+                  <button
+                    type="button"
+                    onClick={() => unlockSimulatedOrder(activePod.id)}
+                    className="mt-2 inline-flex items-center gap-1 font-semibold text-[#C25A06] underline underline-offset-2"
+                  >
+                    <Unlock className="h-3 w-3" />
+                    Unlock cart to edit
+                  </button>
+                )}
+              </div>
+            ) : !minOrderMet ? (
+              <div className="rounded-xl border border-amber-200 bg-[#FFF8EB] px-3 py-2.5 text-xs text-[#78350F]">
+                <p className="font-semibold">
+                  Minimum order not reached ({formatINR(restaurant.minOrder)})
+                </p>
+                <p className="mt-0.5 tabular-nums">
+                  Add {formatINR(minOrderShortfall)} more from {restaurant.name} before locking this simulated order.
+                </p>
+              </div>
+            ) : null}
+
+            {!isPodLocked && (
+              <button
+                type="button"
+                disabled={!minOrderMet}
+                onClick={() => {
+                  const res = simulateOrderLock(activePod.id);
+                  if (res.ok) {
+                    setMobileCartOpen(false);
+                    navigate('split', { podId: activePod.id });
+                  }
+                }}
+                className={`flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-colors ${
+                  minOrderMet
+                    ? 'bg-[#FC8019] text-white hover:bg-[#E56F0C]'
+                    : 'cursor-not-allowed bg-stone-200 text-[#78716C]'
+                }`}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {minOrderMet
+                  ? 'Lock & Simulate Bill Split'
+                  : `Add ${formatINR(minOrderShortfall)} More to Lock`}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -344,6 +400,7 @@ export function MenuCartScreen() {
 
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-stone-100 pt-3.5 text-xs text-[#57534E] tabular-nums">
             <span>ETA: <strong className="text-[#1C1917]">{restaurant.etaMinutes}</strong></span>
+            <span>Min order: <strong className="text-[#1C1917]">{formatINR(restaurant.minOrder)}</strong></span>
             <span>Delivery: <strong className="text-[#1C1917]">{formatINR(restaurant.deliveryFee)}</strong> (free ≥ {formatINR(restaurant.freeDeliveryThreshold)})</span>
             <span>Group offer: <strong className="text-[#1B8A5A]">{formatINR(restaurant.discountAmount)} off ≥ {formatINR(restaurant.discountThreshold)}</strong></span>
           </div>
@@ -398,7 +455,9 @@ export function MenuCartScreen() {
 
           {!canModifyActivePod && activePod && (
             <div className="rounded-xl border border-amber-200 bg-[#FFF8EB] px-4 py-3 text-xs text-[#78350F]">
-              {activePod.status === 'closed'
+              {activePod.isLocked
+                ? `"${activePod.title}" is locked after simulated confirmation. Cart changes are disabled unless the host unlocks it.`
+                : activePod.status === 'closed'
                 ? `"${activePod.title}" is closed. Switch to an open pod in the cart panel or create a new pod to add items.`
                 : `"${activePod.title}" is full. Switch to another open pod or start a fresh one.`}
             </div>
@@ -449,9 +508,10 @@ export function MenuCartScreen() {
                       <div className="inline-flex items-center overflow-hidden rounded-xl border border-[#FC8019] bg-[#FFF3E8]">
                         <button
                           type="button"
+                          disabled={!canModifyActivePod}
                           onClick={() => activePod && decrementPodCartItem(activePod.id, item.id)}
                           aria-label={`Remove one ${item.name}`}
-                          className="px-2.5 py-2 text-[#C25A06] transition-colors hover:bg-[#FFE5CE]"
+                          className="px-2.5 py-2 text-[#C25A06] transition-colors hover:bg-[#FFE5CE] disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -463,7 +523,7 @@ export function MenuCartScreen() {
                           disabled={!canModifyActivePod}
                           onClick={() => activePod && addToPodCart(activePod.id, item)}
                           aria-label={`Add one more ${item.name}`}
-                          className="px-2.5 py-2 text-[#C25A06] transition-colors hover:bg-[#FFE5CE] disabled:opacity-50"
+                          className="px-2.5 py-2 text-[#C25A06] transition-colors hover:bg-[#FFE5CE] disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>

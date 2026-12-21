@@ -26,7 +26,7 @@ export function DiscoverScreen() {
   const filteredPods = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return pods.filter((pod) => {
-      if (onlyOpen && (pod.status === 'closed' || pod.members.length >= pod.maxMembers)) {
+      if (onlyOpen && (pod.status === 'closed' || pod.isLocked || pod.members.length >= pod.maxMembers)) {
         return false;
       }
       if (selectedCuisine !== 'All' && pod.cuisine !== selectedCuisine) {

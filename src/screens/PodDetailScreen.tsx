@@ -26,6 +26,7 @@ export function PodDetailScreen() {
     leavePod,
     togglePodStatus,
     deletePod,
+    unlockSimulatedOrder,
     navigate,
   } = usePods();
 
@@ -55,6 +56,8 @@ export function PodDetailScreen() {
   const isHost = pod.hostId === activeUser.id;
   const isFull = pod.members.length >= pod.maxMembers;
   const isClosed = pod.status === 'closed';
+  const isLocked = Boolean(pod.isLocked);
+  const canUnlock = isHost || pod.lockedById === activeUser.id;
   const fillPct = Math.min(100, Math.round((pod.members.length / pod.maxMembers) * 100));
 
   const myBreakdown = breakdown?.members.find((m) => m.member.id === activeUser.id);
@@ -99,10 +102,10 @@ export function PodDetailScreen() {
               </span>
               <span
                 className={`font-semibold ${
-                  isClosed ? 'text-[#78716C]' : isFull ? 'text-[#B45309]' : 'text-[#1B8A5A]'
+                  isLocked || isClosed ? 'text-[#78716C]' : isFull ? 'text-[#B45309]' : 'text-[#1B8A5A]'
                 }`}
               >
-                {isClosed ? 'Closed to new joins' : isFull ? 'Pod full' : 'Open for joining'}
+                {isLocked ? 'Order locked (demo)' : isClosed ? 'Closed to new joins' : isFull ? 'Pod full' : 'Open for joining'}
               </span>
             </div>
 
@@ -166,16 +169,22 @@ export function PodDetailScreen() {
             {!isMember ? (
               <button
                 type="button"
-                disabled={isFull || isClosed}
+                disabled={isFull || isClosed || isLocked}
                 onClick={() => joinPod(pod.id)}
                 className={`inline-flex items-center gap-2 whitespace-nowrap rounded-xl px-5 py-2.5 text-sm font-semibold transition-colors ${
-                  isFull || isClosed
+                  isFull || isClosed || isLocked
                     ? 'cursor-not-allowed bg-stone-200 text-[#78716C]'
                     : 'bg-[#FC8019] text-white hover:bg-[#E56F0C]'
                 }`}
               >
                 <UserPlus className="h-4 w-4" />
-                {isClosed ? 'Pod Closed' : isFull ? 'Pod is Full' : `Join Pod as ${activeUser.name}`}
+                {isLocked
+                  ? 'Order Locked'
+                  : isClosed
+                  ? 'Pod Closed'
+                  : isFull
+                  ? 'Pod is Full'
+                  : `Join Pod as ${activeUser.name}`}
               </button>
             ) : (
               <button
@@ -189,7 +198,7 @@ export function PodDetailScreen() {
                 className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-[#FC8019] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#E56F0C]"
               >
                 <ShoppingBag className="h-4 w-4" />
-                Add Items to Shared Cart
+                {isLocked ? 'View Locked Cart' : 'Add Items to Shared Cart'}
               </button>
             )}
 
@@ -202,7 +211,18 @@ export function PodDetailScreen() {
               Bill Split Breakdown
             </button>
 
-            {isMember && !isHost && (
+            {isLocked && canUnlock && (
+              <button
+                type="button"
+                onClick={() => unlockSimulatedOrder(pod.id)}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-[#1C1917] hover:bg-stone-50"
+              >
+                <Unlock className="h-3.5 w-3.5" />
+                Unlock Cart
+              </button>
+            )}
+
+            {isMember && !isHost && !isLocked && (
               <button
                 type="button"
                 onClick={() => leavePod(pod.id)}
@@ -254,11 +274,18 @@ export function PodDetailScreen() {
             )}
           </div>
 
-          {!isMember && (isFull || isClosed) && (
+          {!isMember && (isFull || isClosed || isLocked) && (
             <p className="mt-3 text-xs text-[#78716C]">
-              {isClosed
+              {isLocked
+                ? 'This simulated order is locked and cart changes are frozen. Only the host or student who locked it can unlock it.'
+                : isClosed
                 ? 'Joining is blocked because the host closed this pod after cutoff.'
                 : 'Joining is blocked because all spots are filled. Duplicate joins and over-capacity entries are prevented automatically.'}
+            </p>
+          )}
+          {isMember && isLocked && (
+            <p className="mt-3 text-xs text-[#78716C]">
+              Cart items are frozen because this simulated order was locked{pod.demoOrderSimulatedAt ? ` on ${pod.demoOrderSimulatedAt}` : ''}. No real payment or Swiggy order was placed.
             </p>
           )}
         </div>

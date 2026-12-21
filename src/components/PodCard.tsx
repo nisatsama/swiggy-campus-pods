@@ -17,9 +17,12 @@ export function PodCard({ pod }: PodCardProps) {
   const isHost = pod.hostId === activeUser.id;
   const isFull = pod.members.length >= pod.maxMembers;
   const isClosed = pod.status === 'closed';
+  const isLocked = Boolean(pod.isLocked);
   const fillPct = Math.min(100, Math.round((pod.members.length / pod.maxMembers) * 100));
 
-  const statusText = isClosed
+  const statusText = isLocked
+    ? 'Locked'
+    : isClosed
     ? 'Closed'
     : isFull
     ? 'Full'
@@ -29,7 +32,7 @@ export function PodCard({ pod }: PodCardProps) {
     ? 'Joined'
     : 'Open';
 
-  const statusColor = isClosed
+  const statusColor = isLocked || isClosed
     ? 'text-[#78716C]'
     : isFull
     ? 'text-[#B45309]'
@@ -45,7 +48,7 @@ export function PodCard({ pod }: PodCardProps) {
       navigate('pod-detail', { podId: pod.id });
       return;
     }
-    if (isClosed || isFull) {
+    if (isClosed || isFull || isLocked) {
       navigate('pod-detail', { podId: pod.id });
       return;
     }
@@ -140,12 +143,12 @@ export function PodCard({ pod }: PodCardProps) {
             className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               isMember
                 ? 'bg-[#FFF3E8] text-[#C25A06] hover:bg-[#FFE5CE]'
-                : isClosed || isFull
+                : isClosed || isFull || isLocked
                 ? 'bg-stone-100 text-[#57534E] hover:bg-stone-200'
                 : 'bg-[#FC8019] text-white hover:bg-[#E56F0C]'
             }`}
           >
-            {isMember ? 'Open Pod' : isClosed ? 'View Closed' : isFull ? 'View Full' : 'Join Pod'}
+            {isMember ? (isLocked ? 'View Locked' : 'Open Pod') : isLocked ? 'View Locked' : isClosed ? 'View Closed' : isFull ? 'View Full' : 'Join Pod'}
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>

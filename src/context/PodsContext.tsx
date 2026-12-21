@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppView,
   CuisineType,
@@ -10,15 +10,26 @@ import {
   SplitMode,
   StudentProfile,
 } from '../types';
-import { INITIAL_DEMO_STATE, SEED_RESTAURANTS } from '../data/seedData';
-import { getInitials } from '../utils/calculations';
-
-const STORAGE_KEY = 'swiggy_campus_pods_demo_v1';
+import { SEED_RESTAURANTS } from '../data/seedData';
+import { calculatePodBreakdown, formatINR, getInitials } from '../utils/calculations';
+import {
+  STORAGE_KEY,
+  clearDemoStateStorage,
+  createInitialDemoState,
+  loadDemoStateFromStorage,
+  parseAndValidateDemoState,
+  saveDemoStateToStorage,
+} from '../utils/storage';
 
 interface ToastMessage {
   id: number;
   message: string;
   tone: 'info' | 'success' | 'warning';
+}
+
+interface ActionResult {
+  ok: boolean;
+  reason?: string;
 }
 
 interface CreatePodInput {
@@ -47,15 +58,16 @@ interface PodsContextValue {
   setActiveUser: (userId: string) => void;
   updateActiveProfile: (updates: Pick<StudentProfile, 'name' | 'department' | 'year' | 'hostelOrBlock'>) => void;
   createPod: (input: CreatePodInput) => Pod;
-  joinPod: (podId: string) => { ok: boolean; reason?: string };
-  leavePod: (podId: string) => { ok: boolean; reason?: string };
+  joinPod: (podId: string) => ActionResult;
+  leavePod: (podId: string) => ActionResult;
   togglePodStatus: (podId: string) => void;
   deletePod: (podId: string) => void;
-  addToPodCart: (podId: string, item: MenuItem) => { ok: boolean; reason?: string };
-  decrementPodCartItem: (podId: string, menuItemId: string) => void;
-  removePodCartItem: (podId: string, cartItemId: string) => void;
+  addToPodCart: (podId: string, item: MenuItem) => ActionResult;
+  decrementPodCartItem: (podId: string, menuItemId: string) => ActionResult;
+  removePodCartItem: (podId: string, cartItemId: string) => ActionResult;
   setPodSplitMode: (podId: string, mode: SplitMode) => void;
-  simulateOrderLock: (podId: string) => void;
+  simulateOrderLock: (podId: string) => ActionResult;
+  unlockSimulatedOrder: (podId: string) => ActionResult;
   setActiveCartPodId: (podId: string | null) => void;
   resetDemo: () => void;
   notify: (message: string, tone?: 'info' | 'success' | 'warning') => void;
@@ -66,39 +78,23 @@ interface PodsContextValue {
 
 const PodsContext = createContext<PodsContextValue | null>(null);
 
-function loadStoredState(): DemoState {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return INITIAL_DEMO_STATE;
-    const parsed = JSON.parse(raw) as Partial<DemoState>;
-    if (!Array.isArray(parsed.pods) || !Array.isArray(parsed.profiles) || !parsed.activeUserId) {
-      return INITIAL_DEMO_STATE;
-    }
-    return {
-      pods: parsed.pods,
-      profiles: parsed.profiles,
-      activeUserId: parsed.activeUserId,
-    };
-  } catch {
-    return INITIAL_DEMO_STATE;
-  }
-}
-
 export function PodsProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<DemoState>(() => loadStoredState());
+  const initialLoadRef = useRef<ReturnType<typeof loadDemoStateFromStorage> | null>(null);
+  if (initialLoadRef.current === null) {
+    initialLoadRef.current = loadDemoStateFromStorage();
+  }
+  const initialState = initialLoadRef.current.state;
+
+  const [state, setState] = useState<DemoState>(initialState);
   const [view, setView] = useState<AppView>('discover');
-  const [selectedPodId, setSelectedPodId] = useState<string | null>(INITIAL_DEMO_STATE.pods[0].id);
+  const [selectedPodId, setSelectedPodId] = useState<string | null>(initialState.pods[0]?.id ?? null);
   const [selectedRestaurantId, setSelectedRestaurantId] = useState<string>(SEED_RESTAURANTS[0].id);
-  const [activeCartPodId, setActiveCartPodId] = useState<string | null>(INITIAL_DEMO_STATE.pods[0].id);
+  const [activeCartPodId, setActiveCartPodId] = useState<string | null>(initialState.pods[0]?.id ?? null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors gracefully in demo environments
-    }
-  }, [state]);
+  // Prevents redundant write-back when state updates originate from another browser tab
+  const skipNextPersistRef = useRef(false);
+  const recoveryNoticeShownRef = useRef(false);
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -109,8 +105,59 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
+    }, 3600);
   }, []);
+
+  // Surface any storage recovery notice once on boot
+  useEffect(() => {
+    if (!recoveryNoticeShownRef.current && initialLoadRef.current?.notice) {
+      recoveryNoticeShownRef.current = true;
+      notify(initialLoadRef.current.notice, 'warning');
+    }
+  }, [notify]);
+
+  // Persist changes to localStorage with schema version stamp
+  useEffect(() => {
+    if (skipNextPersistRef.current) {
+      skipNextPersistRef.current = false;
+      return;
+    }
+    saveDemoStateToStorage(state);
+  }, [state]);
+
+  // Cross-tab localStorage synchronization
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY && event.key !== null) return;
+
+      const next =
+        event.key === null || event.newValue === null
+          ? { state: createInitialDemoState(), recovered: false, migrated: false }
+          : parseAndValidateDemoState(event.newValue);
+
+      skipNextPersistRef.current = true;
+      setState(next.state);
+
+      setSelectedPodId((prevId) =>
+        prevId && next.state.pods.some((p) => p.id === prevId)
+          ? prevId
+          : next.state.pods[0]?.id ?? null
+      );
+      setActiveCartPodId((prevId) =>
+        prevId && next.state.pods.some((p) => p.id === prevId)
+          ? prevId
+          : next.state.pods[0]?.id ?? null
+      );
+
+      notify(
+        next.notice ?? 'Synced updates from another browser tab.',
+        next.recovered ? 'warning' : 'info'
+      );
+    };
+
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [notify]);
 
   const activeUser = useMemo(() => {
     return state.profiles.find((p) => p.id === state.activeUserId) ?? state.profiles[0];
@@ -207,6 +254,7 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
         createdAt: new Date().toISOString(),
         hostId: activeUser.id,
         splitMode: 'equal',
+        isLocked: false,
         members: [
           {
             id: activeUser.id,
@@ -234,9 +282,13 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
   );
 
   const joinPod = useCallback(
-    (podId: string): { ok: boolean; reason?: string } => {
+    (podId: string): ActionResult => {
       const pod = state.pods.find((p) => p.id === podId);
       if (!pod) return { ok: false, reason: 'Pod not found.' };
+      if (pod.isLocked) {
+        notify('This simulated order is locked and no longer accepting new members.', 'warning');
+        return { ok: false, reason: 'Order is locked.' };
+      }
       if (pod.status === 'closed') {
         notify('This pod is closed and no longer accepting members.', 'warning');
         return { ok: false, reason: 'Pod is closed.' };
@@ -286,9 +338,13 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
   );
 
   const leavePod = useCallback(
-    (podId: string): { ok: boolean; reason?: string } => {
+    (podId: string): ActionResult => {
       const pod = state.pods.find((p) => p.id === podId);
       if (!pod) return { ok: false, reason: 'Pod not found.' };
+      if (pod.isLocked) {
+        notify('This simulated order is locked. The host must unlock it before members leave.', 'warning');
+        return { ok: false, reason: 'Order is locked.' };
+      }
       if (pod.hostId === activeUser.id) {
         notify('Hosts cannot leave their own pod. You can close or delete it instead.', 'warning');
         return { ok: false, reason: 'Host cannot leave.' };
@@ -353,9 +409,13 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addToPodCart = useCallback(
-    (podId: string, item: MenuItem): { ok: boolean; reason?: string } => {
+    (podId: string, item: MenuItem): ActionResult => {
       const pod = state.pods.find((p) => p.id === podId);
       if (!pod) return { ok: false, reason: 'Select or create a pod first.' };
+      if (pod.isLocked) {
+        notify('This simulated order is locked and cannot be modified unless unlocked.', 'warning');
+        return { ok: false, reason: 'Order is locked.' };
+      }
       if (pod.status === 'closed') {
         notify('This pod is closed. Reopen or choose an open pod to add items.', 'warning');
         return { ok: false, reason: 'Pod is closed.' };
@@ -426,7 +486,18 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
   );
 
   const decrementPodCartItem = useCallback(
-    (podId: string, menuItemId: string) => {
+    (podId: string, menuItemId: string): ActionResult => {
+      const pod = state.pods.find((p) => p.id === podId);
+      if (!pod) return { ok: false, reason: 'Pod not found.' };
+      if (pod.isLocked) {
+        notify('This simulated order is locked. Unlock it before editing items.', 'warning');
+        return { ok: false, reason: 'Order is locked.' };
+      }
+      if (pod.status === 'closed') {
+        notify('This pod is closed. Reopen it before editing items.', 'warning');
+        return { ok: false, reason: 'Pod is closed.' };
+      }
+
       setState((prev) => ({
         ...prev,
         pods: prev.pods.map((p) => {
@@ -446,18 +517,34 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
           };
         }),
       }));
+      return { ok: true };
     },
-    [activeUser.id]
+    [activeUser.id, notify, state.pods]
   );
 
-  const removePodCartItem = useCallback((podId: string, cartItemId: string) => {
-    setState((prev) => ({
-      ...prev,
-      pods: prev.pods.map((p) =>
-        p.id === podId ? { ...p, cart: p.cart.filter((c) => c.id !== cartItemId) } : p
-      ),
-    }));
-  }, []);
+  const removePodCartItem = useCallback(
+    (podId: string, cartItemId: string): ActionResult => {
+      const pod = state.pods.find((p) => p.id === podId);
+      if (!pod) return { ok: false, reason: 'Pod not found.' };
+      if (pod.isLocked) {
+        notify('This simulated order is locked. Unlock it before removing items.', 'warning');
+        return { ok: false, reason: 'Order is locked.' };
+      }
+      if (pod.status === 'closed') {
+        notify('This pod is closed. Reopen it before removing items.', 'warning');
+        return { ok: false, reason: 'Pod is closed.' };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        pods: prev.pods.map((p) =>
+          p.id === podId ? { ...p, cart: p.cart.filter((c) => c.id !== cartItemId) } : p
+        ),
+      }));
+      return { ok: true };
+    },
+    [notify, state.pods]
+  );
 
   const setPodSplitMode = useCallback((podId: string, mode: SplitMode) => {
     setState((prev) => ({
@@ -467,9 +554,33 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const simulateOrderLock = useCallback(
-    (podId: string) => {
+    (podId: string): ActionResult => {
       const pod = state.pods.find((p) => p.id === podId);
-      if (!pod) return;
+      if (!pod) return { ok: false, reason: 'Pod not found.' };
+      if (pod.isLocked) {
+        return { ok: true };
+      }
+
+      const restaurant = SEED_RESTAURANTS.find((r) => r.id === pod.restaurantId);
+      if (!restaurant) {
+        notify('Restaurant details unavailable for this pod.', 'warning');
+        return { ok: false, reason: 'Restaurant unavailable.' };
+      }
+
+      const breakdown = calculatePodBreakdown(pod, restaurant);
+      if (breakdown.totalItems === 0 || breakdown.groupSubtotal <= 0) {
+        const reason = 'Add at least one item before locking this simulated order.';
+        notify(reason, 'warning');
+        return { ok: false, reason };
+      }
+
+      if (breakdown.groupSubtotal < restaurant.minOrder) {
+        const shortfall = restaurant.minOrder - breakdown.groupSubtotal;
+        const reason = `Minimum order of ${formatINR(restaurant.minOrder)} not reached for ${restaurant.name}. Add ${formatINR(shortfall)} more to lock this simulated order.`;
+        notify(reason, 'warning');
+        return { ok: false, reason };
+      }
+
       const stamp = new Date().toLocaleString('en-IN', {
         month: 'short',
         day: 'numeric',
@@ -480,24 +591,57 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => ({
         ...prev,
         pods: prev.pods.map((p) =>
-          p.id === podId ? { ...p, demoOrderSimulatedAt: stamp } : p
+          p.id === podId
+            ? {
+                ...p,
+                isLocked: true,
+                lockedById: activeUser.id,
+                demoOrderSimulatedAt: stamp,
+              }
+            : p
         ),
       }));
-      notify('Demo split locked! No real payment or Swiggy order was placed.', 'success');
+      notify('Simulated order locked! Cart edits are frozen. No real payment or Swiggy order was placed.', 'success');
+      return { ok: true };
     },
-    [notify, state.pods]
+    [activeUser.id, notify, state.pods]
+  );
+
+  const unlockSimulatedOrder = useCallback(
+    (podId: string): ActionResult => {
+      const pod = state.pods.find((p) => p.id === podId);
+      if (!pod) return { ok: false, reason: 'Pod not found.' };
+      if (pod.hostId !== activeUser.id && pod.lockedById !== activeUser.id) {
+        notify('Only the pod host (or the student who locked it) can unlock this demo order.', 'warning');
+        return { ok: false, reason: 'Host or locker required.' };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        pods: prev.pods.map((p) =>
+          p.id === podId
+            ? {
+                ...p,
+                isLocked: false,
+                lockedById: undefined,
+                demoOrderSimulatedAt: undefined,
+              }
+            : p
+        ),
+      }));
+      notify(`Unlocked "${pod.title}" for simulated cart edits.`, 'info');
+      return { ok: true };
+    },
+    [activeUser.id, notify, state.pods]
   );
 
   const resetDemo = useCallback(() => {
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
-    setState(INITIAL_DEMO_STATE);
-    setSelectedPodId(INITIAL_DEMO_STATE.pods[0].id);
+    clearDemoStateStorage();
+    const fresh = createInitialDemoState();
+    setState(fresh);
+    setSelectedPodId(fresh.pods[0]?.id ?? null);
     setSelectedRestaurantId(SEED_RESTAURANTS[0].id);
-    setActiveCartPodId(INITIAL_DEMO_STATE.pods[0].id);
+    setActiveCartPodId(fresh.pods[0]?.id ?? null);
     setView('discover');
     notify('Demo data restored to original Adamas University sample pods.', 'success');
   }, [notify]);
@@ -526,6 +670,7 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
       removePodCartItem,
       setPodSplitMode,
       simulateOrderLock,
+      unlockSimulatedOrder,
       setActiveCartPodId,
       resetDemo,
       notify,
@@ -555,6 +700,7 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
       removePodCartItem,
       setPodSplitMode,
       simulateOrderLock,
+      unlockSimulatedOrder,
       resetDemo,
       notify,
       dismissToast,

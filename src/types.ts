@@ -102,6 +102,8 @@ export interface Pod {
   cart: CartItem[];
   splitMode: SplitMode;
   demoOrderSimulatedAt?: string;
+  isLocked?: boolean;
+  lockedById?: string;
 }
 
 export interface MemberBreakdown {
@@ -139,6 +141,7 @@ export interface PodBillBreakdown {
 }
 
 export interface DemoState {
+  schemaVersion?: number;
   pods: Pod[];
   activeUserId: string;
   profiles: StudentProfile[];

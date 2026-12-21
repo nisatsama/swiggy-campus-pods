@@ -1,3 +1,4 @@
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
 import { PodsProvider, usePods } from './context/PodsContext';
 import { CreatePodScreen } from './screens/CreatePodScreen';
@@ -35,10 +36,12 @@ function AppRouter() {
 
 export default function App() {
   return (
-    <PodsProvider>
-      <Layout>
-        <AppRouter />
-      </Layout>
-    </PodsProvider>
+    <ErrorBoundary>
+      <PodsProvider>
+        <Layout>
+          <AppRouter />
+        </Layout>
+      </PodsProvider>
+    </ErrorBoundary>
   );
 }

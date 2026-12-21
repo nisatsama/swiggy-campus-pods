@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Check, Copy, ShoppingBag } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Lock, ShoppingBag, Unlock } from 'lucide-react';
 import { usePods } from '../context/PodsContext';
 import {
   buildSplitSummaryText,
@@ -15,6 +15,7 @@ export function SplitBreakdownScreen() {
     getPodById,
     getRestaurantById,
     setPodSplitMode,
+    unlockSimulatedOrder,
     notify,
     navigate,
   } = usePods();
@@ -101,10 +102,40 @@ export function SplitBreakdownScreen() {
             className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#FC8019] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#E56F0C]"
           >
             <ShoppingBag className="h-3.5 w-3.5" />
-            Edit Shared Cart
+            {pod.isLocked ? 'View Locked Cart' : 'Edit Shared Cart'}
           </button>
         </div>
       </div>
+
+      {pod.isLocked && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-[#F7F4EE] px-4 py-3 text-xs text-[#57534E]">
+          <p className="flex items-center gap-2">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-[#1C1917]" />
+            <span>
+              <strong className="font-semibold text-[#1C1917]">Simulated order locked</strong>
+              {pod.demoOrderSimulatedAt ? ` on ${pod.demoOrderSimulatedAt}` : ''}. Cart edits are frozen to keep this bill split accurate. No real payment was made.
+            </span>
+          </p>
+          {(pod.hostId === activeUser.id || pod.lockedById === activeUser.id) && (
+            <button
+              type="button"
+              onClick={() => unlockSimulatedOrder(pod.id)}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-[#C25A06] underline underline-offset-2"
+            >
+              <Unlock className="h-3.5 w-3.5" />
+              Unlock Cart
+            </button>
+          )}
+        </div>
+      )}
+
+      {!pod.isLocked && breakdown.totalItems > 0 && breakdown.groupSubtotal < restaurant.minOrder && (
+        <div className="rounded-xl border border-amber-200 bg-[#FFF8EB] px-4 py-3 text-xs text-[#78350F]">
+          <strong className="font-semibold">Minimum order not yet met:</strong> {restaurant.name} requires at least{' '}
+          <strong className="tabular-nums">{formatINR(restaurant.minOrder)}</strong> before this simulated order can be locked (add{' '}
+          <strong className="tabular-nums">{formatINR(restaurant.minOrder - breakdown.groupSubtotal)}</strong> more).
+        </div>
+      )}
 
       {/* Pod switcher + split mode toggle */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-stone-200/80 bg-white p-4">

@@ -306,8 +306,8 @@ export function MyPodsScreen() {
                 <div className="min-w-0 space-y-1">
                   <p className="text-xs text-[#78716C]">
                     {restaurant?.name ?? 'Demo Restaurant'} · {pod.cuisine} · {pod.orderingSlot} ·{' '}
-                    <span className={isClosed ? 'text-[#78716C] font-semibold' : 'text-[#1B8A5A] font-semibold'}>
-                      {isClosed ? 'Closed' : 'Open'}
+                    <span className={isClosed || pod.isLocked ? 'text-[#78716C] font-semibold' : 'text-[#1B8A5A] font-semibold'}>
+                      {pod.isLocked ? 'Locked' : isClosed ? 'Closed' : 'Open'}
                     </span>
                   </p>
                   <h2 className="truncate text-base font-bold text-[#1C1917]">{pod.title}</h2>
@@ -363,7 +363,7 @@ export function MyPodsScreen() {
                       >
                         {isClosed ? 'Reopen' : 'Close'}
                       </button>
-                    ) : (
+                    ) : !pod.isLocked ? (
                       <button
                         type="button"
                         onClick={() => leavePod(pod.id)}
@@ -371,7 +371,7 @@ export function MyPodsScreen() {
                       >
                         Leave
                       </button>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               </article>
