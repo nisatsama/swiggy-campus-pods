@@ -1,0 +1,6 @@
+{
+  "name": "Swiggy Campus Pods",
+  "description": "Shared food-order discovery and bill-splitting demo for Indian university students at Adamas University, Barasat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
