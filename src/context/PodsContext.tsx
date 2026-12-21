@@ -11,6 +11,8 @@ import {
   OrderingSlot,
   Pod,
   Restaurant,
+  SimulatedOrderReceipt,
+  SimulatedOrderStage,
   SplitMode,
   StudentProfile,
 } from '../types';
@@ -81,7 +83,12 @@ interface PodsContextValue {
   removePodCartItem: (podId: string, cartItemId: string) => ActionResult;
   setPodSplitMode: (podId: string, mode: SplitMode) => void;
   simulateOrderLock: (podId: string) => ActionResult;
+  confirmSimulatedOrder: (podId: string) => ActionResult & { receipt?: SimulatedOrderReceipt };
   unlockSimulatedOrder: (podId: string) => ActionResult;
+  resetPodForFreshOrder: (podId: string) => ActionResult;
+  advanceReceiptStage: (referenceId: string) => ActionResult;
+  receipts: SimulatedOrderReceipt[];
+  getReceiptsForPod: (podId: string) => SimulatedOrderReceipt[];
   setActiveCartPodId: (podId: string | null) => void;
   resetDemo: () => void;
   notify: (message: string, tone?: 'info' | 'success' | 'warning') => void;
@@ -633,15 +640,30 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, reason: 'Pod is closed.' };
       }
 
+      const targetItem = pod.cart.find((c) => c.id === cartItemId);
+      if (!targetItem) return { ok: false, reason: 'Item not found.' };
+      if (targetItem.memberId !== activeUser.id) {
+        notify(
+          `Only the item owner can remove "${targetItem.name}". Switch demo persona to modify their cart.`,
+          'warning'
+        );
+        return { ok: false, reason: 'Unauthorized cart modification.' };
+      }
+
       setState((prev) => ({
         ...prev,
         pods: prev.pods.map((p) =>
-          p.id === podId ? { ...p, cart: p.cart.filter((c) => c.id !== cartItemId) } : p
+          p.id === podId
+            ? {
+                ...p,
+                cart: p.cart.filter((c) => !(c.id === cartItemId && c.memberId === activeUser.id)),
+              }
+            : p
         ),
       }));
       return { ok: true };
     },
-    [notify, state.pods]
+    [activeUser.id, notify, state.pods]
   );
 
   const setPodSplitMode = useCallback((podId: string, mode: SplitMode) => {
@@ -651,15 +673,16 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const simulateOrderLock = useCallback(
-    (podId: string): ActionResult => {
+  const confirmSimulatedOrder = useCallback(
+    (podId: string): ActionResult & { receipt?: SimulatedOrderReceipt } => {
       const pod = state.pods.find((p) => p.id === podId);
       if (!pod) return { ok: false, reason: 'Pod not found.' };
       if (pod.isLocked) {
-        return { ok: true };
+        const existing = (state.receipts ?? []).find((r) => r.referenceId === pod.latestReceiptId);
+        return { ok: true, ...(existing ? { receipt: existing } : {}) };
       }
 
-      const restaurant = SEED_RESTAURANTS.find((r) => r.id === pod.restaurantId);
+      const restaurant = combinedRestaurants.find((r) => r.id === pod.restaurantId);
       if (!restaurant) {
         notify('Restaurant details unavailable for this pod.', 'warning');
         return { ok: false, reason: 'Restaurant unavailable.' };
@@ -667,25 +690,76 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
 
       const breakdown = calculatePodBreakdown(pod, restaurant);
       if (breakdown.totalItems === 0 || breakdown.groupSubtotal <= 0) {
-        const reason = 'Add at least one item before locking this simulated order.';
+        const reason = 'Add at least one item before confirming this simulated order.';
         notify(reason, 'warning');
         return { ok: false, reason };
       }
 
       if (breakdown.groupSubtotal < restaurant.minOrder) {
         const shortfall = restaurant.minOrder - breakdown.groupSubtotal;
-        const reason = `Minimum order of ${formatINR(restaurant.minOrder)} not reached for ${restaurant.name}. Add ${formatINR(shortfall)} more to lock this simulated order.`;
+        const reason = `Minimum order of ${formatINR(restaurant.minOrder)} not reached for ${restaurant.name}. Add ${formatINR(shortfall)} more to confirm this simulated order.`;
         notify(reason, 'warning');
         return { ok: false, reason };
       }
 
-      const stamp = new Date().toLocaleString('en-IN', {
+      const now = new Date();
+      const stamp = now.toLocaleString('en-IN', {
         month: 'short',
         day: 'numeric',
         hour: 'numeric',
         minute: '2-digit',
         hour12: true,
       });
+      const randSuffix = String(Math.floor(1000 + Math.random() * 9000));
+      const referenceId = `DEMO-AU-${now.getFullYear()}-${randSuffix}`;
+
+      const orderingMembers = breakdown.members.filter((m) => m.itemSubtotal > 0);
+      const receipt: SimulatedOrderReceipt = {
+        referenceId,
+        podId: pod.id,
+        podTitle: pod.title,
+        confirmedAtIso: now.toISOString(),
+        confirmedAtLabel: stamp,
+        confirmedByMemberId: activeUser.id,
+        confirmedByName: activeUser.name,
+        restaurantId: restaurant.id,
+        restaurantName: restaurant.name,
+        cuisine: pod.cuisine,
+        pickupLocation: pod.pickupLocation,
+        orderingSlot: pod.orderingSlot,
+        cutoffTime: pod.cutoffTime,
+        splitMode: pod.splitMode,
+        cartSnapshot: pod.cart.map((c) => ({ ...c })),
+        participants: orderingMembers.map((entry) => ({
+          memberId: entry.member.id,
+          name: entry.member.name,
+          role: entry.member.role,
+          itemCount: entry.itemCount,
+          itemSubtotal: entry.itemSubtotal,
+          deliveryShare: entry.deliveryShare,
+          packagingShare: entry.packagingShare,
+          discountShare: entry.discountShare,
+          gstShare: entry.gstShare,
+          roundingAdjustment: entry.roundingAdjustment,
+          totalPayable: entry.totalPayable,
+          savingsVsSolo: entry.savingsVsSolo,
+        })),
+        totals: {
+          groupSubtotal: breakdown.groupSubtotal,
+          totalItems: breakdown.totalItems,
+          deliveryFee: breakdown.deliveryFee,
+          packagingFee: breakdown.packagingFee,
+          discountApplied: breakdown.discountApplied,
+          gstAmount: breakdown.gstAmount,
+          grandTotal: breakdown.grandTotal,
+          soloTotalIfIndividual: breakdown.soloTotalIfIndividual,
+          totalGroupSavings: breakdown.totalGroupSavings,
+        },
+        stage: 'confirmed',
+        stageUpdatedAt: stamp,
+        isSimulated: true,
+      };
+
       setState((prev) => ({
         ...prev,
         pods: prev.pods.map((p) =>
@@ -695,14 +769,28 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
                 isLocked: true,
                 lockedById: activeUser.id,
                 demoOrderSimulatedAt: stamp,
+                latestReceiptId: referenceId,
               }
             : p
         ),
+        receipts: [receipt, ...(prev.receipts ?? [])],
       }));
-      notify('Simulated order locked! Cart edits are frozen. No real payment or Swiggy order was placed.', 'success');
-      return { ok: true };
+
+      notify(
+        `Simulated order confirmed (${referenceId}). Cart frozen — no real payment or Swiggy order placed.`,
+        'success'
+      );
+      return { ok: true, receipt };
     },
-    [activeUser.id, notify, state.pods]
+    [activeUser.id, activeUser.name, combinedRestaurants, notify, state.pods, state.receipts]
+  );
+
+  const simulateOrderLock = useCallback(
+    (podId: string): ActionResult => {
+      const res = confirmSimulatedOrder(podId);
+      return { ok: res.ok, reason: res.reason };
+    },
+    [confirmSimulatedOrder]
   );
 
   const unlockSimulatedOrder = useCallback(
@@ -727,10 +815,84 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
             : p
         ),
       }));
-      notify(`Unlocked "${pod.title}" for simulated cart edits.`, 'info');
+      notify(`Unlocked "${pod.title}" for simulated cart edits. Previous receipt remains saved.`, 'info');
       return { ok: true };
     },
     [activeUser.id, notify, state.pods]
+  );
+
+  const resetPodForFreshOrder = useCallback(
+    (podId: string): ActionResult => {
+      const pod = state.pods.find((p) => p.id === podId);
+      if (!pod) return { ok: false, reason: 'Pod not found.' };
+      if (pod.hostId !== activeUser.id && pod.lockedById !== activeUser.id) {
+        notify('Only the pod host can start a fresh demo order for this pod.', 'warning');
+        return { ok: false, reason: 'Host required.' };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        pods: prev.pods.map((p) =>
+          p.id === podId
+            ? {
+                ...p,
+                status: 'open',
+                isLocked: false,
+                lockedById: undefined,
+                demoOrderSimulatedAt: undefined,
+                latestReceiptId: undefined,
+                cart: [],
+              }
+            : p
+        ),
+      }));
+      notify(`Ready for a fresh demo order in "${pod.title}". Previous receipts are preserved.`, 'info');
+      return { ok: true };
+    },
+    [activeUser.id, notify, state.pods]
+  );
+
+  const advanceReceiptStage = useCallback(
+    (referenceId: string): ActionResult => {
+      const stageOrder: SimulatedOrderStage[] = ['confirmed', 'preparing', 'ready', 'completed'];
+      const stageLabels: Record<SimulatedOrderStage, string> = {
+        confirmed: 'Pod order confirmed',
+        preparing: 'Restaurant preparation started',
+        ready: 'Order ready for pickup',
+        completed: 'Pickup completed',
+      };
+      const existing = (state.receipts ?? []).find((r) => r.referenceId === referenceId);
+      if (!existing) return { ok: false, reason: 'Receipt not found.' };
+      const idx = stageOrder.indexOf(existing.stage);
+      if (idx >= stageOrder.length - 1) return { ok: true };
+      const nextStage = stageOrder[idx + 1];
+      const stamp = new Date().toLocaleString('en-IN', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
+
+      setState((prev) => ({
+        ...prev,
+        receipts: (prev.receipts ?? []).map((r) =>
+          r.referenceId === referenceId
+            ? { ...r, stage: nextStage, stageUpdatedAt: stamp }
+            : r
+        ),
+      }));
+      notify(`Demo tracker updated: ${stageLabels[nextStage]} (simulated).`, 'info');
+      return { ok: true };
+    },
+    [notify, state.receipts]
+  );
+
+  const getReceiptsForPod = useCallback(
+    (podId: string): SimulatedOrderReceipt[] => {
+      return (state.receipts ?? []).filter((r) => r.podId === podId);
+    },
+    [state.receipts]
   );
 
   const resetDemo = useCallback(() => {
@@ -776,7 +938,12 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
       removePodCartItem,
       setPodSplitMode,
       simulateOrderLock,
+      confirmSimulatedOrder,
       unlockSimulatedOrder,
+      resetPodForFreshOrder,
+      advanceReceiptStage,
+      receipts: state.receipts ?? [],
+      getReceiptsForPod,
       setActiveCartPodId,
       resetDemo,
       notify,
@@ -786,6 +953,7 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       state.pods,
+      state.receipts,
       combinedRestaurants,
       catalogRestaurants,
       catalogSource,
@@ -815,7 +983,11 @@ export function PodsProvider({ children }: { children: React.ReactNode }) {
       removePodCartItem,
       setPodSplitMode,
       simulateOrderLock,
+      confirmSimulatedOrder,
       unlockSimulatedOrder,
+      resetPodForFreshOrder,
+      advanceReceiptStage,
+      getReceiptsForPod,
       resetDemo,
       notify,
       dismissToast,

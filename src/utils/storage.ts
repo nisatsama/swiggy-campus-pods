@@ -6,6 +6,9 @@ import {
   Pod,
   PodMember,
   PodStatus,
+  SimulatedOrderParticipant,
+  SimulatedOrderReceipt,
+  SimulatedOrderStage,
   SplitMode,
   StudentProfile,
 } from '../types';
@@ -15,12 +18,14 @@ import {
   ORDERING_SLOTS,
   PICKUP_LOCATIONS,
   SEED_PROFILES,
+  SEED_RECEIPTS,
   SEED_RESTAURANTS,
 } from '../data/seedData';
-import { getInitials } from './calculations';
+import { calculatePodBreakdown, getInitials } from './calculations';
 
 export const STORAGE_KEY = 'swiggy_campus_pods_demo_v1';
-export const STORAGE_SCHEMA_VERSION = 2;
+export const STORAGE_SCHEMA_VERSION = 3;
+const VALID_RECEIPT_STAGES = new Set<string>(['confirmed', 'preparing', 'ready', 'completed']);
 
 const VALID_CUISINES = new Set<string>(CUISINES);
 const VALID_SLOTS = new Set<string>(ORDERING_SLOTS);
@@ -185,6 +190,7 @@ function sanitizePod(raw: unknown): Pod | null {
     typeof raw.isLocked === 'boolean' ? raw.isLocked : Boolean(demoOrderSimulatedAt);
   const lockedByIdRaw = safeOptionalString(raw.lockedById, 80);
   const lockedById = lockedByIdRaw && memberIds.has(lockedByIdRaw) ? lockedByIdRaw : undefined;
+  const latestReceiptId = safeOptionalString(raw.latestReceiptId, 80);
 
   return {
     id,
@@ -206,6 +212,160 @@ function sanitizePod(raw: unknown): Pod | null {
     ...(demoOrderSimulatedAt ? { demoOrderSimulatedAt } : {}),
     isLocked,
     ...(lockedById ? { lockedById } : {}),
+    ...(latestReceiptId ? { latestReceiptId } : {}),
+  };
+}
+
+function safeMoney(value: unknown, fallback = 0): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.round(num);
+}
+
+function sanitizeReceipt(raw: unknown): SimulatedOrderReceipt | null {
+  if (!isPlainObject(raw)) return null;
+  const referenceId = safeString(raw.referenceId, '', 80);
+  const podId = safeString(raw.podId, '', 100);
+  const podTitle = safeString(raw.podTitle, '', 120);
+  const restaurantId = safeString(raw.restaurantId, '', 80);
+  const restaurantName = safeString(raw.restaurantName, '', 120);
+  if (!referenceId || !podId || !podTitle || !restaurantId || !restaurantName) return null;
+
+  const rawParticipants = Array.isArray(raw.participants) ? raw.participants : [];
+  const participants: SimulatedOrderParticipant[] = rawParticipants
+    .map((entry): SimulatedOrderParticipant | null => {
+      if (!isPlainObject(entry)) return null;
+      const memberId = safeString(entry.memberId, '', 80);
+      const name = safeString(entry.name, '', 80);
+      if (!memberId || !name) return null;
+      return {
+        memberId,
+        name,
+        role: entry.role === 'host' ? 'host' : 'member',
+        itemCount: safeInt(entry.itemCount, 0, 0, 99),
+        itemSubtotal: Math.max(0, safeMoney(entry.itemSubtotal)),
+        deliveryShare: Math.max(0, safeMoney(entry.deliveryShare)),
+        packagingShare: Math.max(0, safeMoney(entry.packagingShare)),
+        discountShare: Math.max(0, safeMoney(entry.discountShare)),
+        gstShare: Math.max(0, safeMoney(entry.gstShare)),
+        roundingAdjustment: safeMoney(entry.roundingAdjustment),
+        totalPayable: Math.max(0, safeMoney(entry.totalPayable)),
+        savingsVsSolo: Math.max(0, safeMoney(entry.savingsVsSolo)),
+      };
+    })
+    .filter((p): p is SimulatedOrderParticipant => p !== null);
+
+  if (participants.length === 0) return null;
+
+  const participantIds = new Set(participants.map((p) => p.memberId));
+  const rawCart = Array.isArray(raw.cartSnapshot) ? raw.cartSnapshot : [];
+  const cartSnapshot: CartItem[] = [];
+  const seenCartIds = new Set<string>();
+  for (const item of rawCart) {
+    const clean = sanitizeCartItem(item, participantIds);
+    if (!clean || seenCartIds.has(clean.id)) continue;
+    seenCartIds.add(clean.id);
+    cartSnapshot.push(clean);
+  }
+
+  const rawTotals = isPlainObject(raw.totals) ? raw.totals : {};
+  const stageRaw = safeString(raw.stage, 'confirmed', 20);
+  const stage: SimulatedOrderStage = VALID_RECEIPT_STAGES.has(stageRaw)
+    ? (stageRaw as SimulatedOrderStage)
+    : 'confirmed';
+  const cuisineRaw = safeString(raw.cuisine, 'Biryani', 40);
+  const slotRaw = safeString(raw.orderingSlot, 'Dinner', 40);
+
+  return {
+    referenceId,
+    podId,
+    podTitle,
+    confirmedAtIso: safeString(raw.confirmedAtIso, new Date().toISOString(), 60),
+    confirmedAtLabel: safeString(raw.confirmedAtLabel, 'Earlier', 60),
+    confirmedByMemberId: safeString(raw.confirmedByMemberId, participants[0].memberId, 80),
+    confirmedByName: safeString(raw.confirmedByName, participants[0].name, 80),
+    restaurantId,
+    restaurantName,
+    cuisine: VALID_CUISINES.has(cuisineRaw) ? (cuisineRaw as CuisineType) : 'Biryani',
+    pickupLocation: safeString(raw.pickupLocation, PICKUP_LOCATIONS[0], 120),
+    orderingSlot: VALID_SLOTS.has(slotRaw) ? (slotRaw as OrderingSlot) : 'Dinner',
+    cutoffTime: safeString(raw.cutoffTime, '8:30 PM', 60),
+    splitMode: raw.splitMode === 'proportional' ? 'proportional' : 'equal',
+    cartSnapshot,
+    participants,
+    totals: {
+      groupSubtotal: Math.max(0, safeMoney(rawTotals.groupSubtotal)),
+      totalItems: safeInt(rawTotals.totalItems, cartSnapshot.reduce((s, c) => s + c.quantity, 0), 0, 999),
+      deliveryFee: Math.max(0, safeMoney(rawTotals.deliveryFee)),
+      packagingFee: Math.max(0, safeMoney(rawTotals.packagingFee)),
+      discountApplied: Math.max(0, safeMoney(rawTotals.discountApplied)),
+      gstAmount: Math.max(0, safeMoney(rawTotals.gstAmount)),
+      grandTotal: Math.max(0, safeMoney(rawTotals.grandTotal)),
+      soloTotalIfIndividual: Math.max(0, safeMoney(rawTotals.soloTotalIfIndividual)),
+      totalGroupSavings: Math.max(0, safeMoney(rawTotals.totalGroupSavings)),
+    },
+    stage,
+    stageUpdatedAt: safeString(raw.stageUpdatedAt, safeString(raw.confirmedAtLabel, 'Earlier', 60), 60),
+    isSimulated: true,
+  };
+}
+
+function buildMigratedReceiptForPod(pod: Pod): SimulatedOrderReceipt | null {
+  if (!pod.demoOrderSimulatedAt || pod.cart.length === 0) return null;
+  const restaurant = SEED_RESTAURANTS.find((r) => r.id === pod.restaurantId);
+  if (!restaurant) return null;
+
+  const breakdown = calculatePodBreakdown(pod, restaurant);
+  const orderingMembers = breakdown.members.filter((m) => m.itemSubtotal > 0);
+  if (orderingMembers.length === 0) return null;
+
+  const hostMember = pod.members.find((m) => m.id === pod.hostId) ?? pod.members[0];
+  const refSuffix = pod.id.replace(/[^a-z0-9]/gi, '').slice(-6).toUpperCase() || 'LEGACY';
+
+  return {
+    referenceId: `DEMO-AU-MIG-${refSuffix}`,
+    podId: pod.id,
+    podTitle: pod.title,
+    confirmedAtIso: pod.createdAt || new Date().toISOString(),
+    confirmedAtLabel: pod.demoOrderSimulatedAt,
+    confirmedByMemberId: hostMember.id,
+    confirmedByName: hostMember.name,
+    restaurantId: restaurant.id,
+    restaurantName: restaurant.name,
+    cuisine: pod.cuisine,
+    pickupLocation: pod.pickupLocation,
+    orderingSlot: pod.orderingSlot,
+    cutoffTime: pod.cutoffTime,
+    splitMode: pod.splitMode,
+    cartSnapshot: pod.cart.map((c) => ({ ...c })),
+    participants: orderingMembers.map((entry) => ({
+      memberId: entry.member.id,
+      name: entry.member.name,
+      role: entry.member.role,
+      itemCount: entry.itemCount,
+      itemSubtotal: entry.itemSubtotal,
+      deliveryShare: entry.deliveryShare,
+      packagingShare: entry.packagingShare,
+      discountShare: entry.discountShare,
+      gstShare: entry.gstShare,
+      roundingAdjustment: entry.roundingAdjustment,
+      totalPayable: entry.totalPayable,
+      savingsVsSolo: entry.savingsVsSolo,
+    })),
+    totals: {
+      groupSubtotal: breakdown.groupSubtotal,
+      totalItems: breakdown.totalItems,
+      deliveryFee: breakdown.deliveryFee,
+      packagingFee: breakdown.packagingFee,
+      discountApplied: breakdown.discountApplied,
+      gstAmount: breakdown.gstAmount,
+      grandTotal: breakdown.grandTotal,
+      soloTotalIfIndividual: breakdown.soloTotalIfIndividual,
+      totalGroupSavings: breakdown.totalGroupSavings,
+    },
+    stage: pod.status === 'closed' ? 'completed' : 'confirmed',
+    stageUpdatedAt: pod.demoOrderSimulatedAt,
+    isSimulated: true,
   };
 }
 
@@ -219,6 +379,12 @@ export function createInitialDemoState(): DemoState {
       isLocked: Boolean(pod.demoOrderSimulatedAt),
       members: pod.members.map((m) => ({ ...m })),
       cart: pod.cart.map((c) => ({ ...c })),
+    })),
+    receipts: SEED_RECEIPTS.map((r) => ({
+      ...r,
+      cartSnapshot: r.cartSnapshot.map((c) => ({ ...c })),
+      participants: r.participants.map((p) => ({ ...p })),
+      totals: { ...r.totals },
     })),
   };
 }
@@ -267,7 +433,17 @@ export function parseAndValidateDemoState(rawJson: string | null): LoadStateResu
     profiles.push(clean);
   });
 
+  // Ensure upgraded v1/v2 states receive new default demo personas (at least 3)
   const safeProfiles = profiles.length > 0 ? profiles : createInitialDemoState().profiles;
+  if (migrated) {
+    for (const defaultProfile of SEED_PROFILES) {
+      if (!seenProfileIds.has(defaultProfile.id)) {
+        seenProfileIds.add(defaultProfile.id);
+        safeProfiles.push({ ...defaultProfile });
+      }
+    }
+  }
+
   const activeUserRaw = safeString(parsed.activeUserId, '', 80);
   const activeUserId = safeProfiles.some((p) => p.id === activeUserRaw)
     ? activeUserRaw
@@ -288,13 +464,63 @@ export function parseAndValidateDemoState(rawJson: string | null): LoadStateResu
     pods.push(clean);
   }
 
+  const rawReceipts = Array.isArray(parsed.receipts) ? parsed.receipts : [];
+  const seenReceiptIds = new Set<string>();
+  const receipts: SimulatedOrderReceipt[] = [];
+  for (const r of rawReceipts) {
+    const clean = sanitizeReceipt(r);
+    if (!clean || seenReceiptIds.has(clean.referenceId)) continue;
+    seenReceiptIds.add(clean.referenceId);
+    receipts.push(clean);
+  }
+
+  const finalPods =
+    rawPods.length === 0 && !Array.isArray(parsed.pods)
+      ? createInitialDemoState().pods
+      : rawPods.length > 0 && pods.length === 0
+      ? createInitialDemoState().pods
+      : pods;
+
+  // Backward-compatible receipt migration: create a frozen receipt snapshot for pre-locked pods lacking one
+  const podIdsWithReceipts = new Set(receipts.map((r) => r.podId));
+  const patchedPods = finalPods.map((pod) => {
+    if (pod.latestReceiptId && seenReceiptIds.has(pod.latestReceiptId)) {
+      return pod;
+    }
+    if (!pod.isLocked || !pod.demoOrderSimulatedAt) return pod;
+
+    const existingForPod = receipts.find((r) => r.podId === pod.id);
+    if (existingForPod) {
+      return { ...pod, latestReceiptId: existingForPod.referenceId };
+    }
+    if (!podIdsWithReceipts.has(pod.id)) {
+      const synthesized =
+        pod.id === 'pod-bengali-closed'
+          ? {
+              ...SEED_RECEIPTS[0],
+              cartSnapshot: SEED_RECEIPTS[0].cartSnapshot.map((c) => ({ ...c })),
+              participants: SEED_RECEIPTS[0].participants.map((p) => ({ ...p })),
+              totals: { ...SEED_RECEIPTS[0].totals },
+            }
+          : buildMigratedReceiptForPod(pod);
+      if (synthesized && !seenReceiptIds.has(synthesized.referenceId)) {
+        seenReceiptIds.add(synthesized.referenceId);
+        podIdsWithReceipts.add(pod.id);
+        receipts.push(synthesized);
+        return { ...pod, latestReceiptId: synthesized.referenceId };
+      }
+    }
+    return pod;
+  });
+
   if (rawPods.length === 0 && !Array.isArray(parsed.pods)) {
     return {
       state: {
         schemaVersion: STORAGE_SCHEMA_VERSION,
         profiles: safeProfiles,
         activeUserId,
-        pods: createInitialDemoState().pods,
+        pods: patchedPods,
+        receipts: receipts.length > 0 ? receipts : createInitialDemoState().receipts,
       },
       recovered: true,
       migrated: true,
@@ -309,7 +535,8 @@ export function parseAndValidateDemoState(rawJson: string | null): LoadStateResu
         schemaVersion: STORAGE_SCHEMA_VERSION,
         profiles: safeProfiles,
         activeUserId,
-        pods: createInitialDemoState().pods,
+        pods: patchedPods,
+        receipts: receipts.length > 0 ? receipts : createInitialDemoState().receipts,
       },
       recovered: true,
       migrated,
@@ -322,7 +549,8 @@ export function parseAndValidateDemoState(rawJson: string | null): LoadStateResu
       schemaVersion: STORAGE_SCHEMA_VERSION,
       profiles: safeProfiles,
       activeUserId,
-      pods,
+      pods: patchedPods,
+      receipts,
     },
     recovered: droppedInvalidCount > 0,
     migrated,

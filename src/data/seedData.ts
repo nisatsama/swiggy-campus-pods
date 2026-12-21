@@ -1,4 +1,4 @@
-import { CuisineType, DemoState, OrderingSlot, Pod, Restaurant, StudentProfile } from '../types';
+import { CuisineType, DemoState, OrderingSlot, Pod, Restaurant, SimulatedOrderReceipt, StudentProfile } from '../types';
 
 export const CAMPUS_NAME = 'Adamas University, Barasat, West Bengal';
 
@@ -39,6 +39,14 @@ export const SEED_PROFILES: StudentProfile[] = [
     year: '2nd Yr',
     initials: 'RB',
     hostelOrBlock: 'Girls Hostel Lobby',
+  },
+  {
+    id: 'stu-kunal',
+    name: 'Kunal Dutta',
+    department: 'B.Tech CSE',
+    year: '3rd Yr',
+    initials: 'KD',
+    hostelOrBlock: 'Innovation Centre Foyer',
   },
 ];
 
@@ -656,6 +664,7 @@ export const SEED_PODS: Pod[] = [
     hostId: 'stu-subham',
     splitMode: 'proportional',
     demoOrderSimulatedAt: 'Dec 20, 1:02 PM',
+    latestReceiptId: 'DEMO-AU-2026-0412',
     members: [
       { id: 'stu-subham', name: 'Subham Mitra', department: 'M.Tech AI', year: '1st Yr', initials: 'SM', role: 'host', joinedAt: '12:00 PM' },
       { id: 'stu-aarav', name: 'Aarav Sen', department: 'B.Tech CSE', year: '3rd Yr', initials: 'AS', role: 'member', joinedAt: '12:14 PM' },
@@ -670,10 +679,94 @@ export const SEED_PODS: Pod[] = [
   },
 ];
 
+export const SEED_RECEIPTS: SimulatedOrderReceipt[] = [
+  {
+    referenceId: 'DEMO-AU-2026-0412',
+    podId: 'pod-bengali-closed',
+    podTitle: 'Sunday Bengali Tiffin Pool',
+    confirmedAtIso: '2026-12-20T07:32:00.000Z',
+    confirmedAtLabel: 'Dec 20, 1:02 PM',
+    confirmedByMemberId: 'stu-subham',
+    confirmedByName: 'Subham Mitra',
+    restaurantId: 'rest-bengali',
+    restaurantName: "Dada's Bengali Tiffin",
+    cuisine: 'Bengali Bowls',
+    pickupLocation: 'Main Gate Security Desk',
+    orderingSlot: 'Lunch',
+    cutoffTime: 'Closed (1:00 PM)',
+    splitMode: 'proportional',
+    cartSnapshot: [
+      { id: 'ci-20', menuItemId: 'm-b1', memberId: 'stu-subham', name: 'Basanti Pulao & Chicken Kosha Bowl', price: 199, isVeg: false, quantity: 1 },
+      { id: 'ci-21', menuItemId: 'm-b3', memberId: 'stu-aarav', name: 'Steamed Rice, Dal & Aloo Posto', price: 159, isVeg: true, quantity: 1 },
+      { id: 'ci-22', menuItemId: 'm-b2', memberId: 'stu-riya', name: 'Luchi & Cholar Dal Combo', price: 129, isVeg: true, quantity: 1 },
+      { id: 'ci-23', menuItemId: 'm-b5', memberId: 'stu-aarav', name: 'Nolen Gur Mishti Doi Cup', price: 59, isVeg: true, quantity: 1 },
+    ],
+    participants: [
+      {
+        memberId: 'stu-subham',
+        name: 'Subham Mitra',
+        role: 'host',
+        itemCount: 1,
+        itemSubtotal: 199,
+        deliveryShare: 16,
+        packagingShare: 13,
+        discountShare: 22,
+        gstShare: 10,
+        roundingAdjustment: 0,
+        totalPayable: 216,
+        savingsVsSolo: 51,
+      },
+      {
+        memberId: 'stu-aarav',
+        name: 'Aarav Sen',
+        role: 'member',
+        itemCount: 2,
+        itemSubtotal: 218,
+        deliveryShare: 18,
+        packagingShare: 14,
+        discountShare: 24,
+        gstShare: 10,
+        roundingAdjustment: 0,
+        totalPayable: 236,
+        savingsVsSolo: 51,
+      },
+      {
+        memberId: 'stu-riya',
+        name: 'Riya Banerjee',
+        role: 'member',
+        itemCount: 1,
+        itemSubtotal: 129,
+        deliveryShare: 11,
+        packagingShare: 9,
+        discountShare: 14,
+        gstShare: 6,
+        roundingAdjustment: 0,
+        totalPayable: 141,
+        savingsVsSolo: 52,
+      },
+    ],
+    totals: {
+      groupSubtotal: 546,
+      totalItems: 4,
+      deliveryFee: 45,
+      packagingFee: 36,
+      discountApplied: 60,
+      gstAmount: 26,
+      grandTotal: 593,
+      soloTotalIfIndividual: 747,
+      totalGroupSavings: 154,
+    },
+    stage: 'completed',
+    stageUpdatedAt: 'Dec 20, 1:42 PM',
+    isSimulated: true,
+  },
+];
+
 export const INITIAL_DEMO_STATE: DemoState = {
   pods: SEED_PODS,
   activeUserId: SEED_PROFILES[0].id,
   profiles: SEED_PROFILES,
+  receipts: SEED_RECEIPTS,
 };
 
 // Illustrative 6-week pilot series for Campus Insights (explicitly labelled simulated)

@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { ArrowLeft, Check, Copy, Lock, ShoppingBag, Unlock } from 'lucide-react';
+import { ArrowLeft, Check, CheckCircle2, Copy, Lock, RotateCcw, ShoppingBag, Unlock } from 'lucide-react';
 import { usePods } from '../context/PodsContext';
 import {
   buildSplitSummaryText,
   calculatePodBreakdown,
   formatINR,
 } from '../utils/calculations';
+import { OrderReceiptCard } from '../components/OrderReceiptCard';
 
 export function SplitBreakdownScreen() {
   const {
@@ -15,7 +16,11 @@ export function SplitBreakdownScreen() {
     getPodById,
     getRestaurantById,
     setPodSplitMode,
+    confirmSimulatedOrder,
     unlockSimulatedOrder,
+    resetPodForFreshOrder,
+    advanceReceiptStage,
+    getReceiptsForPod,
     notify,
     navigate,
   } = usePods();
@@ -48,6 +53,14 @@ export function SplitBreakdownScreen() {
   const breakdown = calculatePodBreakdown(pod, restaurant);
   const activeMembers = breakdown.members.filter((m) => m.itemSubtotal > 0);
   const reconciledSum = activeMembers.reduce((sum, m) => sum + m.totalPayable, 0);
+  const podReceipts = getReceiptsForPod(pod.id);
+  const latestReceipt =
+    podReceipts.find((r) => r.referenceId === pod.latestReceiptId) ?? podReceipts[0] ?? null;
+  const historicalReceipts = podReceipts.filter(
+    (r) => r.referenceId !== latestReceipt?.referenceId
+  );
+  const minOrderMet = breakdown.groupSubtotal >= restaurant.minOrder;
+  const canManageLock = pod.hostId === activeUser.id || pod.lockedById === activeUser.id;
 
   const handleCopySummary = async () => {
     const text = buildSplitSummaryText(pod, restaurant, breakdown);
@@ -116,25 +129,64 @@ export function SplitBreakdownScreen() {
               {pod.demoOrderSimulatedAt ? ` on ${pod.demoOrderSimulatedAt}` : ''}. Cart edits are frozen to keep this bill split accurate. No real payment was made.
             </span>
           </p>
-          {(pod.hostId === activeUser.id || pod.lockedById === activeUser.id) && (
-            <button
-              type="button"
-              onClick={() => unlockSimulatedOrder(pod.id)}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-[#C25A06] underline underline-offset-2"
-            >
-              <Unlock className="h-3.5 w-3.5" />
-              Unlock Cart
-            </button>
+          {canManageLock && (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => unlockSimulatedOrder(pod.id)}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-[#C25A06] underline underline-offset-2"
+              >
+                <Unlock className="h-3.5 w-3.5" />
+                Unlock Cart
+              </button>
+              <button
+                type="button"
+                onClick={() => resetPodForFreshOrder(pod.id)}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-[#1C1917] underline underline-offset-2"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Start Fresh Demo Order
+              </button>
+            </div>
           )}
         </div>
       )}
 
-      {!pod.isLocked && breakdown.totalItems > 0 && breakdown.groupSubtotal < restaurant.minOrder && (
+      {!pod.isLocked && breakdown.totalItems > 0 && !minOrderMet && (
         <div className="rounded-xl border border-amber-200 bg-[#FFF8EB] px-4 py-3 text-xs text-[#78350F]">
           <strong className="font-semibold">Minimum order not yet met:</strong> {restaurant.name} requires at least{' '}
-          <strong className="tabular-nums">{formatINR(restaurant.minOrder)}</strong> before this simulated order can be locked (add{' '}
+          <strong className="tabular-nums">{formatINR(restaurant.minOrder)}</strong> before this simulated order can be confirmed (add{' '}
           <strong className="tabular-nums">{formatINR(restaurant.minOrder - breakdown.groupSubtotal)}</strong> more).
         </div>
+      )}
+
+      {!pod.isLocked && breakdown.totalItems > 0 && minOrderMet && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FC8019]/30 bg-[#FFF3E8]/70 px-5 py-3.5">
+          <div>
+            <p className="text-sm font-bold text-[#1C1917]">Ready to confirm simulated pod order?</p>
+            <p className="text-xs text-[#7C3A06]">
+              Generates a unique demo reference ID, freezes this cart snapshot, and starts the simulated preparation tracker. No real payment or Swiggy order is placed.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => confirmSimulatedOrder(pod.id)}
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-[#FC8019] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#E56F0C]"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Confirm Simulated Order &amp; Receipt
+          </button>
+        </div>
+      )}
+
+      {/* Primary Simulated Order Confirmation Receipt */}
+      {latestReceipt && (
+        <OrderReceiptCard
+          receipt={latestReceipt}
+          onAdvanceStage={advanceReceiptStage}
+          onNotify={notify}
+          isHistorical={!pod.isLocked && pod.latestReceiptId !== latestReceipt.referenceId}
+        />
       )}
 
       {/* Pod switcher + split mode toggle */}
@@ -304,6 +356,29 @@ export function SplitBreakdownScreen() {
             .join(', ')}
           ) are excluded from delivery and packaging fees until they add items.
         </p>
+      )}
+
+      {/* Previous saved receipts preserved across unlocks & fresh demo orders */}
+      {historicalReceipts.length > 0 && (
+        <section className="space-y-4 pt-2">
+          <div>
+            <h2 className="text-base font-bold text-[#1C1917]">
+              Previous Simulated Receipts ({historicalReceipts.length})
+            </h2>
+            <p className="text-xs text-[#78716C]">
+              Preserved automatically even when the host unlocks the cart or starts a fresh demo order.
+            </p>
+          </div>
+          {historicalReceipts.map((r) => (
+            <OrderReceiptCard
+              key={r.referenceId}
+              receipt={r}
+              onAdvanceStage={advanceReceiptStage}
+              onNotify={notify}
+              isHistorical
+            />
+          ))}
+        </section>
       )}
     </div>
   );

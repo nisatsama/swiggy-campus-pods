@@ -5,6 +5,7 @@ import { CuisineType, OrderingSlot } from '../types';
 import { usePods } from '../context/PodsContext';
 import { FoodImage } from '../components/FoodImage';
 import { PodCard } from '../components/PodCard';
+import { SmartMatchPanel } from '../components/SmartMatchPanel';
 
 const HERO_IMAGE = '/src/assets/images/hero_campus_feast_1797873072444.jpg';
 
@@ -174,6 +175,9 @@ export function DiscoverScreen() {
           <p className="mt-1 text-2xl font-bold tabular-nums text-[#1C1917]">7 campus gates</p>
         </div>
       </section>
+
+      {/* Natural-language Smart Match */}
+      <SmartMatchPanel />
 
       {/* Search & Filters */}
       <section className="space-y-5">

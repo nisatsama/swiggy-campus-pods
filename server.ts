@@ -8,6 +8,8 @@ import { createCatalogService } from './server/catalog/providerFactory';
 import { ProviderError } from './server/catalog/types';
 import { CUISINES } from './src/data/seedData';
 import type { CatalogResponse, CatalogStatusInfo, CuisineType, MenuItem, Restaurant } from './src/types';
+import { sanitizeMatchRequest } from './server/match/matcher';
+import { runSmartMatch } from './server/match/geminiMatcher';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -146,6 +148,31 @@ async function startServer(): Promise<void> {
         source: 'demo_fallback',
         data: null,
         error: message,
+      });
+    }
+  });
+
+  // Smart Match: Gemini-powered grounded matching over current catalogue + supplied pods
+  app.post('/api/match', async (req: Request, res: Response) => {
+    try {
+      const sanitized = sanitizeMatchRequest(req.body);
+      if (!sanitized.ok) {
+        res.status(400).json({
+          success: false,
+          error: sanitized.error,
+        });
+        return;
+      }
+
+      const catalogResult = await catalogService.getRestaurants({});
+      const result = await runSmartMatch(sanitized.data, catalogResult.data, catalogResult.source);
+      res.json(result);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Smart Match failed unexpectedly.';
+      console.error('[smart-match] Endpoint error:', message);
+      res.status(500).json({
+        success: false,
+        error: 'Unable to run Smart Match right now. Please try again.',
       });
     }
   });

@@ -18,6 +18,7 @@ import { usePods } from '../context/PodsContext';
 import { calculatePodBreakdown, formatINR } from '../utils/calculations';
 import { FoodImage } from '../components/FoodImage';
 import { VegMark } from '../components/VegMark';
+import { PersonaSwitcher } from '../components/PersonaSwitcher';
 import { CatalogSource, MenuItem, Restaurant } from '../types';
 
 export function MenuCartScreen() {
@@ -31,7 +32,7 @@ export function MenuCartScreen() {
     addToPodCart,
     decrementPodCartItem,
     removePodCartItem,
-    simulateOrderLock,
+    confirmSimulatedOrder,
     unlockSimulatedOrder,
     loadRestaurantMenu,
     navigate,
@@ -226,13 +227,21 @@ export function MenuCartScreen() {
               const isMe = entry.member.id === activeUser.id;
               return (
                 <div key={entry.member.id} className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-[#1C1917]">
                       {entry.member.name}
-                      {isMe ? ' (You)' : ''}
+                      {isMe ? (
+                        <span className="ml-1 font-medium text-[#C25A06]">(You)</span>
+                      ) : (
+                        <span className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] font-normal text-[#78716C]">
+                          <Lock className="h-2.5 w-2.5" />
+                          View only
+                        </span>
+                      )}
                     </span>
-                    <span className="font-semibold tabular-nums text-[#57534E]">
-                      {formatINR(entry.itemSubtotal)}
+                    <span className="text-right tabular-nums">
+                      <span className="font-semibold text-[#1C1917]">{formatINR(entry.totalPayable)}</span>
+                      <span className="ml-1 text-[10px] text-[#78716C]">(food {formatINR(entry.itemSubtotal)})</span>
                     </span>
                   </div>
                   <div className="space-y-2 border-l border-stone-200 pl-3">
@@ -349,7 +358,7 @@ export function MenuCartScreen() {
                 type="button"
                 disabled={!minOrderMet}
                 onClick={() => {
-                  const res = simulateOrderLock(activePod.id);
+                  const res = confirmSimulatedOrder(activePod.id);
                   if (res.ok) {
                     setMobileCartOpen(false);
                     navigate('split', { podId: activePod.id });
@@ -363,8 +372,8 @@ export function MenuCartScreen() {
               >
                 <CheckCircle2 className="h-4 w-4" />
                 {minOrderMet
-                  ? 'Lock & Simulate Bill Split'
-                  : `Add ${formatINR(minOrderShortfall)} More to Lock`}
+                  ? 'Confirm Simulated Order & Receipt'
+                  : `Add ${formatINR(minOrderShortfall)} More to Confirm`}
               </button>
             )}
             <button
@@ -473,6 +482,9 @@ export function MenuCartScreen() {
           </button>
         </div>
       )}
+
+      {/* Compact Demo Persona Switcher for Collaborative Cart Walkthrough */}
+      <PersonaSwitcher pod={activePod} compact />
 
       {/* Main Split: Menu Left + Sticky Shared Cart Right */}
       <div className="grid gap-8 lg:grid-cols-12">

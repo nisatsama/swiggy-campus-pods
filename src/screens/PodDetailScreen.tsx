@@ -15,6 +15,7 @@ import {
 import { usePods } from '../context/PodsContext';
 import { calculatePodBreakdown, formatINR } from '../utils/calculations';
 import { FoodImage } from '../components/FoodImage';
+import { PersonaSwitcher } from '../components/PersonaSwitcher';
 
 export function PodDetailScreen() {
   const {
@@ -27,6 +28,8 @@ export function PodDetailScreen() {
     togglePodStatus,
     deletePod,
     unlockSimulatedOrder,
+    resetPodForFreshOrder,
+    getReceiptsForPod,
     navigate,
   } = usePods();
 
@@ -59,6 +62,9 @@ export function PodDetailScreen() {
   const isLocked = Boolean(pod.isLocked);
   const canUnlock = isHost || pod.lockedById === activeUser.id;
   const fillPct = Math.min(100, Math.round((pod.members.length / pod.maxMembers) * 100));
+  const podReceipts = getReceiptsForPod(pod.id);
+  const latestReceipt =
+    podReceipts.find((r) => r.referenceId === pod.latestReceiptId) ?? podReceipts[0] ?? null;
 
   const myBreakdown = breakdown?.members.find((m) => m.member.id === activeUser.id);
 
@@ -72,6 +78,47 @@ export function PodDetailScreen() {
         <ArrowLeft className="h-3.5 w-3.5" />
         Back to Discover Pods
       </button>
+
+      {/* Compact Demo Student Persona Switcher */}
+      <PersonaSwitcher pod={pod} />
+
+      {/* Persisted Simulated Order Receipt Banner */}
+      {latestReceipt && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FC8019]/30 bg-[#FFF3E8]/75 px-5 py-3.5">
+          <div className="min-w-0">
+            <p className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#9A4603]">
+              <Receipt className="h-3.5 w-3.5 shrink-0 text-[#FC8019]" />
+              <span>
+                {podReceipts.length > 1
+                  ? `${podReceipts.length} simulated receipts saved`
+                  : 'Simulated order receipt saved'}
+              </span>
+              <span className="font-mono text-[#1C1917]">({latestReceipt.referenceId})</span>
+            </p>
+            <p className="mt-0.5 text-xs text-[#7C3A06] tabular-nums">
+              Total {formatINR(latestReceipt.totals.grandTotal)} · {latestReceipt.participants.length} participants · Confirmed {latestReceipt.confirmedAtLabel} · Simulated status only
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('split', { podId: pod.id })}
+              className="whitespace-nowrap rounded-xl bg-[#1C1917] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#332E2B]"
+            >
+              View Receipt &amp; Tracker
+            </button>
+            {isLocked && canUnlock && (
+              <button
+                type="button"
+                onClick={() => resetPodForFreshOrder(pod.id)}
+                className="whitespace-nowrap rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-[#1C1917] hover:bg-stone-50"
+              >
+                Start Fresh Order
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Hero Pod Overview */}
       <section className="grid items-stretch overflow-hidden rounded-2xl border border-stone-200/80 bg-white lg:grid-cols-12">
